@@ -29,7 +29,6 @@ export function decisionOutputs(decision) {
   const target = decision?.target;
   const kind = target?.kind;
   if (!KINDS.includes(kind)) throw new RangeError(`Ukjent mål: ${kind}`);
-  if (typeof decision.dispatch !== 'boolean') throw new RangeError('dispatch må være true eller false');
 
   let pr = '';
   let headSha = '';
@@ -60,7 +59,6 @@ export function decisionOutputs(decision) {
     'head-sha': headSha,
     'merge-sha': mergeSha,
     'main-sha': mainSha,
-    dispatch: String(decision.dispatch),
   };
 }
 

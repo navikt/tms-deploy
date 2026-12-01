@@ -5,7 +5,7 @@ export class StagingStateError extends Error {
   }
 }
 
-const SLOT_EVENTS = ['pull_request', 'pull_request_target', 'workflow_dispatch'];
+const SLOT_EVENTS = ['pull_request', 'push', 'schedule', 'workflow_dispatch'];
 
 function isEligible(pr) {
   return (
@@ -47,9 +47,6 @@ export function decide(input) {
       'ugyldig event for staging: eventSaysLabelled er ikke true eller false',
     );
   }
-  if (event.name === 'pull_request_target' && event.action === 'labeled') {
-    throw new StagingStateError('pull_request_target/labeled skal aldri nå staging-jobben');
-  }
   if (
     event.name === 'pull_request' &&
     event.eventSaysLabelled &&
@@ -88,10 +85,10 @@ export function decide(input) {
     null;
 
   let target = { kind: 'keep' };
-  let dispatch = false;
   const comments = [];
   const removeLabels = [];
   const isDispatch = event.name === 'workflow_dispatch';
+  const isSweep = event.name === 'push' || event.name === 'schedule';
 
   if (holder === null) {
     if (isDispatch || deployed?.kind !== 'main') target = { kind: 'main' };
@@ -103,18 +100,24 @@ export function decide(input) {
       });
     }
   } else {
-    const isCurrent = holder.number === deployedPr && holder.headSha === deployed.headSha;
-    if (isDispatch || !isCurrent) {
+    const holderIsDeployed = holder.number === deployedPr;
+    const isCurrent = holderIsDeployed && holder.headSha === deployed.headSha;
+    const conflictOnStaging = () => ({
+      pr: holder.number,
+      state: 'conflict',
+      data: { deployed: true, headSha: deployed.headSha },
+    });
+    if (isSweep) {
+      if (!holderIsDeployed) {
+        if (deployed?.kind !== 'main') target = { kind: 'main' };
+      } else if (!isCurrent && mergeability(holder) === 'conflicted') {
+        comments.push(conflictOnStaging());
+      }
+    } else if (isDispatch || !isCurrent) {
       const state = mergeability(holder);
       if (state === 'unknown') throw notReady(holder);
       if (state === 'conflicted') {
-        comments.push({
-          pr: holder.number,
-          state: 'conflict',
-          data: { deployed: true, headSha: deployed.headSha },
-        });
-      } else if (event.name === 'pull_request_target') {
-        dispatch = true;
+        comments.push(conflictOnStaging());
       } else {
         target = {
           kind: 'pr',
@@ -127,14 +130,16 @@ export function decide(input) {
         };
       }
     }
-    for (const pr of eligible) {
-      if (pr === holder) continue;
-      removeLabels.push({ pr: pr.number, reason: 'held', holder: holder.number });
-      comments.push({
-        pr: pr.number,
-        state: 'refused',
-        data: { holder: holder.number, holderLabelledAt: holder.labelledAt },
-      });
+    if (!isSweep || holderIsDeployed) {
+      for (const pr of eligible) {
+        if (pr === holder) continue;
+        removeLabels.push({ pr: pr.number, reason: 'held', holder: holder.number });
+        comments.push({
+          pr: pr.number,
+          state: 'refused',
+          data: { holder: holder.number, holderLabelledAt: holder.labelledAt },
+        });
+      }
     }
   }
 
@@ -146,7 +151,6 @@ export function decide(input) {
 
   return {
     target,
-    dispatch,
     removeLabels: removeLabels.sort(byPr),
     comments: comments.sort(byPr),
     released: deployedPr !== null && holder?.number !== deployedPr ? { pr: deployedPr } : null,

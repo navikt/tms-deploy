@@ -23,7 +23,7 @@ const prTarget = {
   headSha: HEAD, mergeSha: MERGE, mainSha: MAIN,
 };
 const decisionOf = (target, extra = {}) => ({
-  target, dispatch: false, removeLabels: [], comments: [], released: null, ...extra,
+  target, removeLabels: [], comments: [], released: null, ...extra,
 });
 const contextOf = (eventName = 'pull_request', payload = {}) => ({
   repo: { owner: OWNER, repo: REPO },
@@ -46,22 +46,33 @@ const readJson = async path => JSON.parse(await readFile(path, 'utf8'));
 
 test('decisionOutputs gives a PR build its number and shas', () => {
   assert.deepEqual(decisionOutputs(decisionOf(prTarget)), {
-    build: 'true', kind: 'pr', pr: '7', 'head-sha': HEAD, 'merge-sha': MERGE, 'main-sha': MAIN, dispatch: 'false',
+    build: 'true', kind: 'pr', pr: '7', 'head-sha': HEAD, 'merge-sha': MERGE, 'main-sha': MAIN,
   });
 });
 
 test('decisionOutputs builds main without a PR or shas', () => {
   assert.deepEqual(decisionOutputs(decisionOf({ kind: 'main' })), {
-    build: 'true', kind: 'main', pr: '', 'head-sha': '', 'merge-sha': '', 'main-sha': '', dispatch: 'false',
+    build: 'true', kind: 'main', pr: '', 'head-sha': '', 'merge-sha': '', 'main-sha': '',
   });
 });
 
-test('decisionOutputs builds nothing for keep, and passes dispatch on', () => {
-  const outputs = decisionOutputs(decisionOf({ kind: 'keep' }, { dispatch: true, released: { pr: 3 } }));
-  assert.equal(outputs.build, 'false');
-  assert.equal(outputs.kind, 'keep');
-  assert.equal(outputs.dispatch, 'true');
-  assert.equal(outputs.pr, '');
+test('decisionOutputs builds nothing for keep', () => {
+  assert.deepEqual(decisionOutputs(decisionOf({ kind: 'keep' }, { released: { pr: 3 } })), {
+    build: 'false', kind: 'keep', pr: '', 'head-sha': '', 'merge-sha': '', 'main-sha': '',
+  });
+});
+
+test('decisionOutputs accepts a decision that still carries dispatch, and ignores it', () => {
+  for (const dispatch of [true, false, 'true', null]) {
+    for (const target of [prTarget, { kind: 'main' }, { kind: 'keep' }]) {
+      assert.deepEqual(
+        decisionOutputs(decisionOf(target, { dispatch })),
+        decisionOutputs(decisionOf(target)),
+        `${target.kind} ${dispatch}`,
+      );
+      assert.ok(!('dispatch' in decisionOutputs(decisionOf(target, { dispatch }))), `${target.kind} ${dispatch}`);
+    }
+  }
 });
 
 test('decisionOutputs rejects a sha of 39 characters, in each of the three fields', () => {
@@ -82,10 +93,9 @@ test('decisionOutputs rejects a PR number that is not a positive integer without
   }
 });
 
-test('decisionOutputs rejects an unknown kind and a dispatch that is not a boolean', () => {
+test('decisionOutputs rejects an unknown kind', () => {
   assert.throws(() => decisionOutputs(decisionOf({ kind: 'release' })), RangeError);
   assert.throws(() => decisionOutputs(decisionOf(undefined)), RangeError);
-  assert.throws(() => decisionOutputs(decisionOf({ kind: 'main' }, { dispatch: 'true' })), RangeError);
 });
 
 test('decisionOutputs rejects a main or keep target that carries a PR or shas', () => {
@@ -141,7 +151,7 @@ test('runDecide writes the decision file and returns the outputs', async () => {
       github: fake.github, context: labelledContext(), label: LABEL, stagingApp: 'tms-app-staging', decisionPath,
     });
     assert.deepEqual(outputs, {
-      build: 'true', kind: 'pr', pr: '7', 'head-sha': HEAD, 'merge-sha': MERGE, 'main-sha': MAIN, dispatch: 'false',
+      build: 'true', kind: 'pr', pr: '7', 'head-sha': HEAD, 'merge-sha': MERGE, 'main-sha': MAIN,
     });
     const written = await readJson(decisionPath);
     assert.deepEqual(written.target, prTarget);
@@ -203,8 +213,13 @@ test('runDecide rejects and writes no file when decide throws', async () => {
     const fake = labelledPrFake();
     const decisionPath = join(dir, 'decision.json');
     const context = contextOf('pull_request_target', { action: 'labeled', pull_request: { number: 7, labels: [{ name: LABEL }] } });
-    await assert.rejects(runDecide({ github: fake.github, context, label: LABEL, stagingApp: 'x', decisionPath }));
+    await assert.rejects(
+      runDecide({ github: fake.github, context, label: LABEL, stagingApp: 'x', decisionPath }),
+      /ukjent event for staging: pull_request_target/,
+    );
     assert.equal(await exists(decisionPath), false);
+    assert.equal(fake.callsTo('issues.removeLabel').length, 0);
+    assert.equal(fake.callsTo('issues.createComment').length, 0);
   });
 });
 

@@ -34,12 +34,8 @@ const pullRequest = (action, prNumber, eventSaysLabelled = true) => ({
   prNumber,
   eventSaysLabelled,
 });
-const pullRequestTarget = (action, prNumber, eventSaysLabelled = false) => ({
-  name: 'pull_request_target',
-  action,
-  prNumber,
-  eventSaysLabelled,
-});
+const sweep = (name) => ({ name, action: null, prNumber: null, eventSaysLabelled: false });
+const SWEEPS = ['push', 'schedule'];
 const workflowDispatch = () => ({
   name: 'workflow_dispatch',
   action: null,
@@ -87,7 +83,7 @@ const refusedComment = (number, holder) => ({
   state: 'refused',
   data: { holder: holder.number, holderLabelledAt: holder.labelledAt },
 });
-const nothingElse = { dispatch: false, removeLabels: [], comments: [], released: null };
+const nothingElse = { removeLabels: [], comments: [], released: null };
 
 function assertRetry(fn, mentions) {
   assert.throws(fn, (error) => {
@@ -130,7 +126,6 @@ test('free slot gives the triggering PR', () => {
       mergeSha: 'merge180',
       mainSha: 'main1',
     },
-    dispatch: false,
     removeLabels: [],
     comments: [],
     released: null,
@@ -154,7 +149,7 @@ test("another PR's event while the holder is current gives keep", () => {
   const holder = pr({ number: 180 });
   const decision = decide(
     input({
-      event: pullRequestTarget('unlabeled', 190),
+      event: pullRequest('unlabeled', 190, false),
       labelledPrs: [holder],
       deployed: deployedPr(holder),
     }),
@@ -184,7 +179,6 @@ test('second label is refused while the slot is held', () => {
 
   assert.deepStrictEqual(decision, {
     target: KEEP,
-    dispatch: false,
     removeLabels: [{ pr: 190, reason: 'held', holder: 180 }],
     comments: [{ pr: 190, state: 'refused', data: { holder: 180, holderLabelledAt: OLDER } }],
     released: null,
@@ -203,7 +197,6 @@ test('deployed holder beats an older-labelled buildable PR', () => {
 
   assert.deepStrictEqual(decision, {
     target: KEEP,
-    dispatch: false,
     removeLabels: [refusal(190, holder)],
     comments: [refusedComment(190, holder)],
     released: null,
@@ -221,7 +214,6 @@ test('two labelled and nothing deployed: the oldest buildable wins and the other
 
   assert.deepStrictEqual(decision, {
     target: buildOf(oldest),
-    dispatch: false,
     removeLabels: [refusal(180, oldest)],
     comments: [refusedComment(180, oldest)],
     released: null,
@@ -240,7 +232,6 @@ test('oldest labelled is conflicted, the next buildable wins', () => {
 
   assert.deepStrictEqual(decision, {
     target: buildOf(next),
-    dispatch: false,
     removeLabels: [refusal(180, next)],
     comments: [refusedComment(180, next)],
     released: null,
@@ -269,7 +260,7 @@ test('only an unknown labelled PR while a released PR is deployed throws', () =>
     () =>
       decide(
         input({
-          event: pullRequestTarget('closed', 180, true),
+          event: pullRequest('closed', 180, false),
           labelledPrs: [unknown({ number: 190 })],
           deployed: deployedPr(pr({ number: 180 })),
         }),
@@ -292,33 +283,38 @@ test('deployed holder with unknown mergeability and the same head gives keep on 
 });
 
 test('only conflicted labelled PRs and nothing deployed gives main, keeps the labels and comments on the conflicts', () => {
-  const decision = decide(
-    input({
-      event: pullRequestTarget('unlabeled', 170),
-      labelledPrs: [
-        conflicted({ number: 190, labelledAt: YOUNGER }),
-        conflicted({ number: 180, labelledAt: OLDER }),
-      ],
-    }),
-  );
+  for (const event of [pullRequest('unlabeled', 170, false), sweep('push'), sweep('schedule')]) {
+    const decision = decide(
+      input({
+        event,
+        labelledPrs: [
+          conflicted({ number: 190, labelledAt: YOUNGER }),
+          conflicted({ number: 180, labelledAt: OLDER }),
+        ],
+      }),
+    );
 
-  assert.deepStrictEqual(decision, {
-    target: MAIN,
-    dispatch: false,
-    removeLabels: [],
-    comments: [
-      { pr: 180, state: 'conflict', data: { deployed: false, headSha: 'head180' } },
-      { pr: 190, state: 'conflict', data: { deployed: false, headSha: 'head190' } },
-    ],
-    released: null,
-  });
+    assert.deepStrictEqual(
+      decision,
+      {
+        target: MAIN,
+        removeLabels: [],
+        comments: [
+          { pr: 180, state: 'conflict', data: { deployed: false, headSha: 'head180' } },
+          { pr: 190, state: 'conflict', data: { deployed: false, headSha: 'head190' } },
+        ],
+        released: null,
+      },
+      event.name,
+    );
+  }
 });
 
 test('holder that becomes conflicted gives keep and a conflict comment', () => {
   const holder = conflicted({ number: 180, headSha: 'new180' });
   const decision = decide(
     input({
-      event: pullRequestTarget('unlabeled', 170),
+      event: pullRequest('unlabeled', 170, false),
       labelledPrs: [holder],
       deployed: deployedPr(holder, { headSha: 'old180', mergeSha: 'oldmerge180' }),
     }),
@@ -326,7 +322,6 @@ test('holder that becomes conflicted gives keep and a conflict comment', () => {
 
   assert.deepStrictEqual(decision, {
     target: KEEP,
-    dispatch: false,
     removeLabels: [],
     comments: [{ pr: 180, state: 'conflict', data: { deployed: true, headSha: 'old180' } }],
     released: null,
@@ -336,14 +331,13 @@ test('holder that becomes conflicted gives keep and a conflict comment', () => {
 test('release by label removal gives main and names the released PR', () => {
   const decision = decide(
     input({
-      event: pullRequestTarget('unlabeled', 180),
+      event: pullRequest('unlabeled', 180, false),
       deployed: deployedPr(pr({ number: 180 })),
     }),
   );
 
   assert.deepStrictEqual(decision, {
     target: MAIN,
-    dispatch: false,
     removeLabels: [],
     comments: [],
     released: { pr: 180 },
@@ -353,37 +347,38 @@ test('release by label removal gives main and names the released PR', () => {
 test('release by close gives main and names the released PR', () => {
   const decision = decide(
     input({
-      event: pullRequestTarget('closed', 180, true),
+      event: pullRequest('closed', 180, false),
       deployed: deployedPr(pr({ number: 180 })),
     }),
   );
 
   assert.deepStrictEqual(decision, {
     target: MAIN,
-    dispatch: false,
     removeLabels: [],
     comments: [],
     released: { pr: 180 },
   });
 });
 
-test('pull_request_target closed with a waiting buildable PR gives keep and dispatch', () => {
-  const decision = decide(
-    input({
-      event: pullRequestTarget('closed', 180, true),
-      labelledPrs: [pr({ number: 190 })],
-      deployed: deployedPr(pr({ number: 180 })),
-    }),
-  );
+for (const action of ['unlabeled', 'closed']) {
+  test(`pull_request ${action} with a waiting buildable PR builds it and names the released PR`, () => {
+    const waiting = pr({ number: 190 });
+    const decision = decide(
+      input({
+        event: pullRequest(action, 180, false),
+        labelledPrs: [waiting],
+        deployed: deployedPr(pr({ number: 180 })),
+      }),
+    );
 
-  assert.deepStrictEqual(decision, {
-    target: KEEP,
-    dispatch: true,
-    removeLabels: [],
-    comments: [],
-    released: { pr: 180 },
+    assert.deepStrictEqual(decision, {
+      target: buildOf(waiting),
+      removeLabels: [],
+      comments: [],
+      released: { pr: 180 },
+    });
   });
-});
+}
 
 test('new PR from the branch of the released PR is built although the head sha is already deployed', () => {
   const reopenedAs = pr({ number: 190, headSha: 'head180' });
@@ -397,31 +392,10 @@ test('new PR from the branch of the released PR is built although the head sha i
 
   assert.deepStrictEqual(decision, {
     target: buildOf(reopenedAs),
-    dispatch: false,
     removeLabels: [],
     comments: [],
     released: { pr: 180 },
   });
-});
-
-test('pull_request_target labeled throws', () => {
-  assert.throws(
-    () =>
-      decide(
-        input({
-          event: pullRequestTarget('labeled', 180, true),
-          labelledPrs: [pr({ number: 180 })],
-          deployed: deployedPr(pr({ number: 180 })),
-        }),
-      ),
-    (error) => {
-      assert.ok(error instanceof StagingStateError);
-      assert.match(error.message, /pull_request_target/);
-      assert.match(error.message, /labeled/);
-      assert.doesNotMatch(error.message, /prøv igjen/);
-      return true;
-    },
-  );
 });
 
 function assertNotEligible(overrides) {
@@ -435,7 +409,6 @@ function assertNotEligible(overrides) {
 
   assert.deepStrictEqual(decision, {
     target: KEEP,
-    dispatch: false,
     removeLabels: [{ pr: 180, reason: 'not-eligible' }],
     comments: [{ pr: 180, state: 'not-eligible', data: {} }],
     released: null,
@@ -460,7 +433,7 @@ test('PR with a base other than main is not eligible', () => {
 
 test('idle staging with an unrelated unlabel gives keep', () => {
   const decision = decide(
-    input({ event: pullRequestTarget('unlabeled', 170), deployed: deployedMain() }),
+    input({ event: pullRequest('unlabeled', 170, false), deployed: deployedMain() }),
   );
 
   assert.deepStrictEqual(decision, { target: KEEP, ...nothingElse });
@@ -598,7 +571,6 @@ test('dispatch with a conflicted holder gives keep and a conflict comment', () =
 
   assert.deepStrictEqual(decision, {
     target: KEEP,
-    dispatch: false,
     removeLabels: [],
     comments: [{ pr: 180, state: 'conflict', data: { deployed: true, headSha: 'head180' } }],
     released: null,
@@ -613,7 +585,6 @@ test('dispatch keeps a conflicted holder although an earlier merge commit still 
 
   assert.deepStrictEqual(decision, {
     target: KEEP,
-    dispatch: false,
     removeLabels: [],
     comments: [{ pr: 180, state: 'conflict', data: { deployed: true, headSha: 'head180' } }],
     released: null,
@@ -631,7 +602,6 @@ test('conflicted PR does not take a free slot although an earlier merge commit s
 
   assert.deepStrictEqual(decision, {
     target: KEEP,
-    dispatch: false,
     removeLabels: [],
     comments: [{ pr: 180, state: 'conflict', data: { deployed: false, headSha: 'head180' } }],
     released: null,
@@ -640,44 +610,37 @@ test('conflicted PR does not take a free slot although an earlier merge commit s
 
 test('current holder that is conflicted gives keep without a comment outside workflow_dispatch', () => {
   const holder = conflicted({ number: 180 });
-  const decision = decide(
-    input({
-      event: pullRequestTarget('unlabeled', 170),
-      labelledPrs: [holder],
-      deployed: deployedPr(holder),
-    }),
-  );
 
-  assert.deepStrictEqual(decision, { target: KEEP, ...nothingElse });
+  for (const event of [pullRequest('unlabeled', 170, false), sweep('push'), sweep('schedule')]) {
+    const decision = decide(
+      input({ event, labelledPrs: [holder], deployed: deployedPr(holder) }),
+    );
+
+    assert.deepStrictEqual(decision, { target: KEEP, ...nothingElse }, event.name);
+  }
 });
 
-test('pull_request_target with a holder one push behind gives keep and dispatch', () => {
+test("another PR's unlabel with a holder one push behind builds the holder", () => {
   const holder = pr({ number: 180, headSha: 'new180' });
   const decision = decide(
     input({
-      event: pullRequestTarget('unlabeled', 170),
+      event: pullRequest('unlabeled', 170, false),
       labelledPrs: [holder],
       deployed: deployedPr(holder, { headSha: 'old180' }),
     }),
   );
 
-  assert.deepStrictEqual(decision, {
-    target: KEEP,
-    dispatch: true,
-    removeLabels: [],
-    comments: [],
-    released: null,
-  });
+  assert.deepStrictEqual(decision, { target: buildOf(holder), ...nothingElse });
 });
 
-test('pull_request_target with a holder one push behind and unknown mergeability throws', () => {
+test("another PR's unlabel with a holder one push behind and unknown mergeability throws", () => {
   const holder = unknown({ number: 180, headSha: 'new180' });
 
   assertRetry(
     () =>
       decide(
         input({
-          event: pullRequestTarget('unlabeled', 170),
+          event: pullRequest('unlabeled', 170, false),
           labelledPrs: [holder],
           deployed: deployedPr(holder, { headSha: 'old180' }),
         }),
@@ -689,7 +652,7 @@ test('pull_request_target with a holder one push behind and unknown mergeability
 test('only conflicted labelled PRs while main is deployed gives keep and comments on the conflicts', () => {
   const decision = decide(
     input({
-      event: pullRequestTarget('unlabeled', 170),
+      event: pullRequest('unlabeled', 170, false),
       labelledPrs: [conflicted({ number: 180 })],
       deployed: deployedMain(),
     }),
@@ -697,7 +660,6 @@ test('only conflicted labelled PRs while main is deployed gives keep and comment
 
   assert.deepStrictEqual(decision, {
     target: KEEP,
-    dispatch: false,
     removeLabels: [],
     comments: [{ pr: 180, state: 'conflict', data: { deployed: false, headSha: 'head180' } }],
     released: null,
@@ -716,7 +678,6 @@ test('deployed PR that is no longer eligible is released and loses the label', (
 
   assert.deepStrictEqual(decision, {
     target: MAIN,
-    dispatch: false,
     removeLabels: [{ pr: 180, reason: 'not-eligible' }],
     comments: [{ pr: 180, state: 'not-eligible', data: {} }],
     released: { pr: 180 },
@@ -794,8 +755,10 @@ test('deployed holder without a base ref throws and never gives main', () => {
 
   for (const event of [
     pullRequest('synchronize', 180),
-    pullRequestTarget('unlabeled', 170),
+    pullRequest('unlabeled', 170, false),
     workflowDispatch(),
+    sweep('push'),
+    sweep('schedule'),
   ]) {
     assertRetry(
       () =>
@@ -933,11 +896,24 @@ test('release event without the label flag throws', () => {
   assertBadLabelFlag(() =>
     decide(
       input({
-        event: { name: 'pull_request_target', action: 'closed', prNumber: 180 },
+        event: { name: 'pull_request', action: 'closed', prNumber: 180 },
         deployed: deployedPr(pr({ number: 180 })),
       }),
     ),
   );
+});
+
+test('sweep without the label flag throws', () => {
+  for (const name of SWEEPS) {
+    assertBadLabelFlag(() =>
+      decide(
+        input({
+          event: { name, action: null, prNumber: null },
+          deployed: deployedPr(pr({ number: 180 })),
+        }),
+      ),
+    );
+  }
 });
 
 test('label flag that is not a boolean throws', () => {
@@ -964,7 +940,6 @@ test('equal label times fall back to the lowest PR number', () => {
 
   assert.deepStrictEqual(decision, {
     target: buildOf(lowest),
-    dispatch: false,
     removeLabels: [refusal(190, lowest)],
     comments: [refusedComment(190, lowest)],
     released: null,
@@ -983,7 +958,6 @@ test('label times are compared as instants, not as text', () => {
 
   assert.deepStrictEqual(decision, {
     target: buildOf(oldest),
-    dispatch: false,
     removeLabels: [refusal(180, oldest)],
     comments: [refusedComment(180, oldest)],
     released: null,
@@ -1007,7 +981,6 @@ test('label removals and comments come sorted by PR number', () => {
 
   assert.deepStrictEqual(decision, {
     target: KEEP,
-    dispatch: false,
     removeLabels: [
       { pr: 180, reason: 'not-eligible' },
       { pr: 185, reason: 'held', holder: 190 },
@@ -1035,40 +1008,258 @@ test('pull_request event that does not say the PR is labelled needs no entry in 
   assert.deepStrictEqual(decision, { target: KEEP, ...nothingElse });
 });
 
-test('unknown event name throws', () => {
-  assert.throws(
-    () =>
-      decide(
-        input({
-          event: { name: 'issue_comment', action: 'created', prNumber: 180, eventSaysLabelled: true },
-          labelledPrs: [pr({ number: 180 })],
-          deployed: deployedMain(),
-        }),
-      ),
-    (error) => {
-      assert.ok(error instanceof StagingStateError);
-      assert.match(error.message, /issue_comment/);
-      assert.doesNotMatch(error.message, /prøv igjen/);
-      return true;
-    },
+for (const [name, action] of [
+  ['pull_request_target', 'labeled'],
+  ['pull_request_target', 'unlabeled'],
+  ['pull_request_target', 'closed'],
+  ['merge_group', 'checks_requested'],
+  ['issue_comment', 'created'],
+]) {
+  test(`unknown event ${name} ${action} throws`, () => {
+    for (const eventSaysLabelled of [true, false]) {
+      assert.throws(
+        () =>
+          decide(
+            input({
+              event: { name, action, prNumber: 180, eventSaysLabelled },
+              labelledPrs: [pr({ number: 180 })],
+              deployed: deployedMain(),
+            }),
+          ),
+        (error) => {
+          assert.ok(error instanceof StagingStateError);
+          assert.match(error.message, /ukjent event/);
+          assert.match(error.message, new RegExp(name));
+          assert.doesNotMatch(error.message, /prøv igjen/);
+          return true;
+        },
+      );
+    }
+  });
+}
+
+for (const name of SWEEPS) {
+  const sweepOf = (labelledPrs, deployed) =>
+    decide(input({ event: sweep(name), labelledPrs, deployed }));
+  const onStaging = () => deployedPr(pr({ number: 1 }));
+
+  test(`${name} sweep keeps a current holder`, () => {
+    const decision = sweepOf([pr({ number: 1 })], onStaging());
+
+    assert.deepStrictEqual(decision, { target: KEEP, ...nothingElse });
+  });
+
+  test(`${name} sweep keeps a holder that is one push behind`, () => {
+    const decision = sweepOf([pr({ number: 1, headSha: 'new' })], onStaging());
+
+    assert.notEqual(decision.target.kind, 'pr');
+    assert.deepStrictEqual(decision, { target: KEEP, ...nothingElse });
+  });
+
+  test(`${name} sweep keeps when the merge of the holder is unknown`, () => {
+    const decision = sweepOf([unknown({ number: 1, headSha: 'new' })], onStaging());
+
+    assert.deepStrictEqual(decision, { target: KEEP, ...nothingElse });
+  });
+
+  test(`${name} sweep comments a conflicted holder that moved`, () => {
+    const decision = sweepOf([conflicted({ number: 1, headSha: 'new' })], onStaging());
+
+    assert.deepStrictEqual(decision, {
+      target: KEEP,
+      removeLabels: [],
+      comments: [{ pr: 1, state: 'conflict', data: { deployed: true, headSha: 'head1' } }],
+      released: null,
+    });
+  });
+
+  test(`${name} sweep releases when the deployed PR has left`, () => {
+    const decision = sweepOf([], onStaging());
+
+    assert.deepStrictEqual(decision, {
+      target: MAIN,
+      removeLabels: [],
+      comments: [],
+      released: { pr: 1 },
+    });
+  });
+
+  test(`${name} sweep releases to main although another PR waits`, () => {
+    for (const waiting of [
+      [pr({ number: 2 })],
+      [unknown({ number: 2 })],
+      [pr({ number: 2 }), pr({ number: 3, labelledAt: YOUNGER })],
+    ]) {
+      const decision = sweepOf(waiting, onStaging());
+
+      assert.deepStrictEqual(decision, {
+        target: MAIN,
+        removeLabels: [],
+        comments: [],
+        released: { pr: 1 },
+      });
+    }
+  });
+
+  test(`${name} sweep releases a deployed PR that still has the label but is no longer eligible`, () => {
+    const decision = sweepOf(
+      [pr({ number: 1, baseRef: 'other' }), pr({ number: 2, labelledAt: YOUNGER })],
+      onStaging(),
+    );
+
+    assert.deepStrictEqual(decision, {
+      target: MAIN,
+      removeLabels: [{ pr: 1, reason: 'not-eligible' }],
+      comments: [{ pr: 1, state: 'not-eligible', data: {} }],
+      released: { pr: 1 },
+    });
+  });
+
+  test(`${name} sweep deploys main when nothing is deployed`, () => {
+    for (const labelledPrs of [
+      [],
+      [pr({ number: 2 })],
+      [unknown({ number: 2 })],
+      [pr({ number: 2 }), pr({ number: 3, labelledAt: YOUNGER })],
+    ]) {
+      const decision = sweepOf(labelledPrs, null);
+
+      assert.deepStrictEqual(decision, { target: MAIN, ...nothingElse });
+    }
+  });
+
+  test(`${name} sweep keeps main when a labelled PR is unbuilt`, () => {
+    const decision = sweepOf([pr({ number: 2 })], deployedMain());
+
+    assert.deepStrictEqual(decision, { target: KEEP, ...nothingElse });
+  });
+
+  test(`${name} sweep keeps idle main`, () => {
+    const decision = sweepOf([], deployedMain());
+
+    assert.deepStrictEqual(decision, { target: KEEP, ...nothingElse });
+  });
+
+  test(`${name} sweep refuses against the deployed holder`, () => {
+    const holder = pr({ number: 1 });
+    const decision = sweepOf([holder, pr({ number: 2, labelledAt: YOUNGER })], onStaging());
+
+    assert.deepStrictEqual(decision, {
+      target: KEEP,
+      removeLabels: [{ pr: 2, reason: 'held', holder: 1 }],
+      comments: [refusedComment(2, holder)],
+      released: null,
+    });
+  });
+
+  test(`${name} sweep refuses against a deployed holder that is one push behind`, () => {
+    const holder = pr({ number: 1, headSha: 'new' });
+    const decision = sweepOf([pr({ number: 2, labelledAt: YOUNGER }), holder], onStaging());
+
+    assert.deepStrictEqual(decision, {
+      target: KEEP,
+      removeLabels: [refusal(2, holder)],
+      comments: [refusedComment(2, holder)],
+      released: null,
+    });
+  });
+
+  test(`${name} sweep refuses nobody for an undeployed holder`, () => {
+    const decision = sweepOf(
+      [unknown({ number: 1 }), pr({ number: 2, labelledAt: YOUNGER })],
+      deployedMain(),
+    );
+
+    assert.deepStrictEqual(decision, { target: KEEP, ...nothingElse });
+  });
+
+  test(`${name} sweep writes the conflict comment on a free slot`, () => {
+    const decision = sweepOf([conflicted({ number: 1 })], deployedMain());
+
+    assert.deepStrictEqual(decision, {
+      target: KEEP,
+      removeLabels: [],
+      comments: [{ pr: 1, state: 'conflict', data: { deployed: false, headSha: 'head1' } }],
+      released: null,
+    });
+  });
+
+  test(`${name} sweep removes a not-eligible label`, () => {
+    const decision = sweepOf([pr({ number: 1, authorType: 'Bot' })], deployedMain());
+
+    assert.deepStrictEqual(decision, {
+      target: KEEP,
+      removeLabels: [{ pr: 1, reason: 'not-eligible' }],
+      comments: [{ pr: 1, state: 'not-eligible', data: {} }],
+      released: null,
+    });
+  });
+
+  test(`${name} sweep still fails on an unreadable field`, () => {
+    assertRetry(() => sweepOf([pr({ number: 1, labelledAt: 'x' })], deployedMain()), /#1/);
+    assertRetry(() => sweepOf([pr({ number: 1, authorType: undefined })], onStaging()), /#1/);
+    assertRetry(() => sweepOf([pr({ number: 1, baseRepoId: null })], null), /#1/);
+  });
+}
+
+test('no decision has a dispatch key', () => {
+  const waiting = pr({ number: 190 });
+  const decisions = [
+    decide(input({ event: sweep('push'), labelledPrs: [waiting], deployed: deployedMain() })),
+    decide(input({ event: sweep('schedule'), deployed: deployedPr(pr({ number: 180 })) })),
+    decide(
+      input({
+        event: pullRequest('unlabeled', 180, false),
+        labelledPrs: [waiting],
+        deployed: deployedPr(pr({ number: 180 })),
+      }),
+    ),
+    decide(input({ event: workflowDispatch(), labelledPrs: [waiting], deployed: deployedMain() })),
+  ];
+
+  assert.deepStrictEqual(
+    decisions.map((decision) => decision.target.kind),
+    ['keep', 'main', 'pr', 'pr'],
   );
+  for (const decision of decisions) {
+    assert.ok(!('dispatch' in decision));
+    assert.deepStrictEqual(Object.keys(decision).sort(), [
+      'comments',
+      'released',
+      'removeLabels',
+      'target',
+    ]);
+  }
 });
 
-test('every decision in the slot job deploys, fails, dispatches, or keeps only a correct or conflicted state', () => {
+test('every decision deploys, fails, or keeps only a correct or conflicted state or one a sweep may leave behind', () => {
   const HOLDER = 180;
   const holderOnStaging = (overrides) => deployedPr(pr({ number: HOLDER }), overrides);
   const RETRY = 'retry';
   const showsMain = { kind: 'main' };
   const shows = (number) => ({ kind: 'pr', pr: number });
+  const SWEEP_MAIN = 'main';
+  const SWEEP_CURRENT = 'keepCurrent';
+  const SWEEP_CONFLICTED = 'keepConflicted';
+  const SWEEP_BEHIND = 'keepHolderBehind';
+  const SWEEP_UNBUILT = 'keepUnbuiltOnMain';
+  const SWEEP_UNJUDGED = 'keepUnjudgedOnMain';
 
   const states = [
-    { name: 'nothing deployed, nothing labelled', deployed: null, labelledPrs: [], want: showsMain },
+    {
+      name: 'nothing deployed, nothing labelled',
+      deployed: null,
+      labelledPrs: [],
+      want: showsMain,
+      sweep: SWEEP_MAIN,
+    },
     {
       name: 'main deployed, nothing labelled',
       deployed: deployedMain(),
       labelledPrs: [],
       want: showsMain,
       current: true,
+      sweep: SWEEP_CURRENT,
     },
     {
       name: 'holder current',
@@ -1077,6 +1268,7 @@ test('every decision in the slot job deploys, fails, dispatches, or keeps only a
       trigger: HOLDER,
       want: shows(HOLDER),
       current: true,
+      sweep: SWEEP_CURRENT,
     },
     {
       name: 'holder one push behind',
@@ -1084,6 +1276,7 @@ test('every decision in the slot job deploys, fails, dispatches, or keeps only a
       labelledPrs: [pr({ number: HOLDER })],
       trigger: HOLDER,
       want: shows(HOLDER),
+      sweep: SWEEP_BEHIND,
     },
     {
       name: 'holder one push behind and conflicted',
@@ -1092,6 +1285,7 @@ test('every decision in the slot job deploys, fails, dispatches, or keeps only a
       trigger: HOLDER,
       want: shows(HOLDER),
       holderConflicted: true,
+      sweep: SWEEP_CONFLICTED,
     },
     {
       name: 'holder one push behind and unknown',
@@ -1099,6 +1293,7 @@ test('every decision in the slot job deploys, fails, dispatches, or keeps only a
       labelledPrs: [unknown({ number: HOLDER })],
       trigger: HOLDER,
       want: RETRY,
+      sweep: SWEEP_BEHIND,
     },
     {
       name: 'holder current but unknown',
@@ -1108,12 +1303,14 @@ test('every decision in the slot job deploys, fails, dispatches, or keeps only a
       want: shows(HOLDER),
       current: true,
       wantOnDispatch: RETRY,
+      sweep: SWEEP_CURRENT,
     },
     {
       name: 'deployed PR released, nothing labelled',
       deployed: holderOnStaging(),
       labelledPrs: [],
       want: showsMain,
+      sweep: SWEEP_MAIN,
     },
     {
       name: 'main deployed, a fork PR labelled first and a buildable PR waiting',
@@ -1124,6 +1321,7 @@ test('every decision in the slot job deploys, fails, dispatches, or keeps only a
       ],
       trigger: 190,
       want: shows(190),
+      sweep: SWEEP_UNBUILT,
     },
   ];
 
@@ -1134,26 +1332,31 @@ test('every decision in the slot job deploys, fails, dispatches, or keeps only a
     );
 
   const waitingLists = [
-    { kinds: ['buildable'], want: shows(190) },
-    { kinds: ['conflicted'], want: showsMain },
-    { kinds: ['unknown'], want: RETRY },
-    { kinds: ['buildable', 'buildable'], want: shows(190) },
-    { kinds: ['buildable', 'conflicted'], want: shows(190) },
-    { kinds: ['buildable', 'unknown'], want: shows(190) },
-    { kinds: ['conflicted', 'buildable'], want: shows(200) },
-    { kinds: ['conflicted', 'conflicted'], want: showsMain },
-    { kinds: ['conflicted', 'unknown'], want: RETRY },
-    { kinds: ['unknown', 'buildable'], want: RETRY },
-    { kinds: ['unknown', 'conflicted'], want: RETRY },
-    { kinds: ['unknown', 'unknown'], want: RETRY },
+    { kinds: ['buildable'], want: shows(190), sweepOnMain: SWEEP_UNBUILT },
+    { kinds: ['conflicted'], want: showsMain, sweepOnMain: SWEEP_CURRENT },
+    { kinds: ['unknown'], want: RETRY, sweepOnMain: SWEEP_UNJUDGED },
+    { kinds: ['buildable', 'buildable'], want: shows(190), sweepOnMain: SWEEP_UNBUILT },
+    { kinds: ['buildable', 'conflicted'], want: shows(190), sweepOnMain: SWEEP_UNBUILT },
+    { kinds: ['buildable', 'unknown'], want: shows(190), sweepOnMain: SWEEP_UNBUILT },
+    { kinds: ['conflicted', 'buildable'], want: shows(200), sweepOnMain: SWEEP_UNBUILT },
+    { kinds: ['conflicted', 'conflicted'], want: showsMain, sweepOnMain: SWEEP_CURRENT },
+    { kinds: ['conflicted', 'unknown'], want: RETRY, sweepOnMain: SWEEP_UNJUDGED },
+    { kinds: ['unknown', 'buildable'], want: RETRY, sweepOnMain: SWEEP_UNJUDGED },
+    { kinds: ['unknown', 'conflicted'], want: RETRY, sweepOnMain: SWEEP_UNJUDGED },
+    { kinds: ['unknown', 'unknown'], want: RETRY, sweepOnMain: SWEEP_UNJUDGED },
   ];
   const freeSlots = [
-    { name: 'nothing deployed', deployed: null, mainIsCurrent: false },
-    { name: 'main deployed', deployed: deployedMain(), mainIsCurrent: true },
-    { name: 'deployed PR released', deployed: holderOnStaging(), mainIsCurrent: false },
+    { name: 'nothing deployed', deployed: null, mainIsCurrent: false, sweepBuildsMain: true },
+    { name: 'main deployed', deployed: deployedMain(), mainIsCurrent: true, sweepBuildsMain: false },
+    {
+      name: 'deployed PR released',
+      deployed: holderOnStaging(),
+      mainIsCurrent: false,
+      sweepBuildsMain: true,
+    },
   ];
   for (const slot of freeSlots) {
-    for (const { kinds, want } of waitingLists) {
+    for (const { kinds, want, sweepOnMain } of waitingLists) {
       states.push({
         name: `${slot.name}, waiting: ${kinds.join(' then ')}`,
         deployed: slot.deployed,
@@ -1161,6 +1364,7 @@ test('every decision in the slot job deploys, fails, dispatches, or keeps only a
         trigger: 190,
         want,
         current: want === showsMain && slot.mainIsCurrent,
+        sweep: slot.sweepBuildsMain ? SWEEP_MAIN : sweepOnMain,
       });
     }
   }
@@ -1172,6 +1376,7 @@ test('every decision in the slot job deploys, fails, dispatches, or keeps only a
       trigger: 190,
       want: shows(HOLDER),
       current: true,
+      sweep: SWEEP_CURRENT,
     });
   }
 
@@ -1179,21 +1384,44 @@ test('every decision in the slot job deploys, fails, dispatches, or keeps only a
     pullRequest('labeled', state.trigger ?? 190),
     pullRequest('synchronize', state.trigger ?? 190),
     pullRequest('reopened', state.trigger ?? 190),
-    pullRequestTarget('unlabeled', 170),
-    pullRequestTarget('closed', 170),
+    pullRequest('unlabeled', 170, false),
+    pullRequest('closed', 170, false),
     workflowDispatch(),
+    sweep('push'),
+    sweep('schedule'),
   ];
 
-  const seen = { throws: 0, pr: 0, main: 0, dispatch: 0, keepCurrent: 0, keepConflicted: 0 };
+  const seen = { throws: 0, pr: 0, main: 0, keepCurrent: 0, keepConflicted: 0 };
+  for (const name of SWEEPS) {
+    for (const outcome of [
+      SWEEP_MAIN,
+      SWEEP_CURRENT,
+      SWEEP_CONFLICTED,
+      SWEEP_BEHIND,
+      SWEEP_UNBUILT,
+      SWEEP_UNJUDGED,
+    ]) {
+      seen[`${name} ${outcome}`] = 0;
+    }
+  }
   let checked = 0;
 
   for (const state of states) {
+    const deployedNumber = state.deployed?.kind === 'pr' ? state.deployed.pr : null;
+    const labelledNumbers = state.labelledPrs.map((labelled) => labelled.number);
+    const holderDeployed = labelledNumbers.includes(deployedNumber);
+    const refusedByDeployedHolder = holderDeployed
+      ? labelledNumbers.filter((number) => number !== deployedNumber).sort((a, b) => a - b)
+      : [];
+
     for (const event of eventsFor(state)) {
       const label = `${state.name} / ${event.name}:${event.action}`;
       const isDispatch = event.name === 'workflow_dispatch';
+      const isSweep = SWEEPS.includes(event.name);
       const want = isDispatch && state.wantOnDispatch ? state.wantOnDispatch : state.want;
       const triggerMissing =
         event.name === 'pull_request' &&
+        event.eventSaysLabelled &&
         !state.labelledPrs.some((labelled) => labelled.number === event.prNumber);
       checked += 1;
 
@@ -1204,15 +1432,79 @@ test('every decision in the slot job deploys, fails, dispatches, or keeps only a
         );
       } catch (error) {
         assert.ok(error instanceof StagingStateError, `${label}: threw ${error}`);
+        assert.ok(!isSweep, `${label}: a sweep failed on a state it can read`);
         assert.ok(want === RETRY || triggerMissing, `${label}: failed although it could decide`);
         seen.throws += 1;
         continue;
       }
-      assert.ok(want !== RETRY && !triggerMissing, `${label}: decided on a state it cannot know`);
 
       const { target } = decision;
+      assert.ok(!('dispatch' in decision), `${label}: asked for a new run`);
+
+      if (isSweep) {
+        assert.notEqual(target.kind, 'pr', `${label}: a sweep built PR code`);
+        assert.deepStrictEqual(
+          decision.removeLabels
+            .filter((removal) => removal.reason === 'held')
+            .map((removal) => removal.pr),
+          refusedByDeployedHolder,
+          `${label}: a sweep may only refuse against a holder that is deployed`,
+        );
+        assert.deepStrictEqual(
+          decision.comments
+            .filter((comment) => comment.state === 'refused')
+            .map((comment) => comment.pr),
+          refusedByDeployedHolder,
+          `${label}: a sweep may only refuse against a holder that is deployed`,
+        );
+
+        if (target.kind === 'main') {
+          assert.equal(state.sweep, SWEEP_MAIN, `${label}: a sweep put main on a slot that is not free`);
+          assert.ok(!holderDeployed, `${label}: a sweep put main on a slot whose holder is deployed`);
+          assert.notEqual(state.deployed?.kind, 'main', `${label}: a sweep rebuilt main`);
+          assert.deepStrictEqual(
+            decision.released,
+            deployedNumber === null ? null : { pr: deployedNumber },
+            label,
+          );
+        } else {
+          assert.deepStrictEqual(target, KEEP, label);
+          assert.notEqual(state.sweep, SWEEP_MAIN, `${label}: a sweep kept a slot nobody holds`);
+          assert.equal(decision.released, null, label);
+          const tellsHolder = decision.comments.some(
+            (comment) =>
+              comment.pr === HOLDER && comment.state === 'conflict' && comment.data.deployed === true,
+          );
+
+          if (state.sweep === SWEEP_CONFLICTED) {
+            assert.ok(state.holderConflicted, label);
+            assert.ok(tellsHolder, `${label}: kept a conflicted holder without telling it`);
+          } else if (state.sweep === SWEEP_CURRENT) {
+            assert.ok(state.current, `${label}: kept a staging that shows the wrong thing`);
+            assert.ok(!tellsHolder, label);
+          } else if (state.sweep === SWEEP_BEHIND) {
+            const holder = state.labelledPrs.find((labelled) => labelled.number === deployedNumber);
+            assert.notEqual(holder.headSha, state.deployed.headSha, label);
+            assert.deepStrictEqual(decision.removeLabels, [], label);
+            assert.deepStrictEqual(decision.comments, [], label);
+          } else if (state.sweep === SWEEP_UNBUILT) {
+            assert.equal(state.deployed.kind, 'main', label);
+            assert.equal(want.kind, 'pr', `${label}: kept main although no buildable PR waits`);
+          } else {
+            assert.equal(state.sweep, SWEEP_UNJUDGED, label);
+            assert.equal(state.deployed.kind, 'main', label);
+            assert.equal(want, RETRY, label);
+            assert.deepStrictEqual(decision.removeLabels, [], label);
+            assert.deepStrictEqual(decision.comments, [], label);
+          }
+        }
+        seen[`${event.name} ${state.sweep}`] += 1;
+        continue;
+      }
+
+      assert.ok(want !== RETRY && !triggerMissing, `${label}: decided on a state it cannot know`);
+
       if (target.kind === 'pr') {
-        assert.notEqual(event.name, 'pull_request_target', `${label}: built PR code`);
         assert.deepStrictEqual(shows(target.pr), want, `${label}: built the wrong PR`);
         const built = state.labelledPrs.find((labelled) => labelled.number === target.pr);
         assert.equal(built.headRepoId, built.baseRepoId, `${label}: built a fork`);
@@ -1220,18 +1512,10 @@ test('every decision in the slot job deploys, fails, dispatches, or keeps only a
         assert.equal(built.mergeParents[1], built.headSha, label);
         assert.equal(target.headSha, built.headSha, label);
         assert.equal(target.mergeSha, built.mergeSha, label);
-        assert.equal(decision.dispatch, false, label);
         seen.pr += 1;
       } else if (target.kind === 'main') {
         assert.deepStrictEqual(want, showsMain, `${label}: put main on a slot that is taken`);
-        assert.equal(decision.dispatch, false, label);
         seen.main += 1;
-      } else if (decision.dispatch) {
-        assert.deepStrictEqual(target, KEEP, label);
-        assert.equal(event.name, 'pull_request_target', `${label}: dispatched instead of building`);
-        assert.equal(want.kind, 'pr', `${label}: dispatched with no PR to build`);
-        assert.ok(!state.current, `${label}: dispatched although staging is correct`);
-        seen.dispatch += 1;
       } else if (state.holderConflicted) {
         assert.deepStrictEqual(target, KEEP, label);
         assert.ok(
@@ -1250,7 +1534,7 @@ test('every decision in the slot job deploys, fails, dispatches, or keeps only a
     }
   }
 
-  assert.equal(checked, states.length * 6);
+  assert.equal(checked, states.length * 8);
   assert.equal(states.length, 9 + 3 * 12 + 12);
   for (const [outcome, count] of Object.entries(seen)) {
     assert.ok(count > 0, `no combination ended in ${outcome}`);
