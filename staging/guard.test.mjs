@@ -63,13 +63,15 @@ test('assertBuildablePr passes for an account type that is not Bot', async () =>
   }
 });
 
-test('assertBuildablePr throws for eventName pull_request_target before any API call', async () => {
-  const fake = newFake();
-  await assert.rejects(guard(fake, { eventName: 'pull_request_target' }), {
-    name: 'Error',
-    message: 'Staging bygger aldri PR-kode på pull_request_target',
-  });
-  assert.deepEqual(fake.calls, []);
+test('assertBuildablePr rejects every event except pull_request and workflow_dispatch before any API call', async () => {
+  for (const eventName of ['push', 'schedule', 'pull_request_target']) {
+    const fake = newFake();
+    await assert.rejects(guard(fake, { eventName }), {
+      name: 'Error',
+      message: 'Staging bygger bare PR-kode på pull_request og workflow_dispatch',
+    });
+    assert.deepEqual(fake.calls, [], eventName);
+  }
 });
 
 for (const eventName of ['push', 'pull_request_review', 'PULL_REQUEST', '', undefined, null]) {

@@ -3,9 +3,6 @@ const BUILD_EVENTS = ['pull_request', 'workflow_dispatch'];
 const isText = value => typeof value === 'string' && value !== '';
 
 export async function assertBuildablePr({ github, owner, repo, eventName, pr, label, headSha }) {
-  if (eventName === 'pull_request_target') {
-    throw new Error('Staging bygger aldri PR-kode på pull_request_target');
-  }
   if (!BUILD_EVENTS.includes(eventName)) {
     throw new Error('Staging bygger bare PR-kode på pull_request og workflow_dispatch');
   }

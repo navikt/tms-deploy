@@ -22,6 +22,8 @@ const prTarget = {
   kind: 'pr', pr: 7, title: 'Vergemål: <b>æøå</b>', htmlUrl: `https://github.com/${OWNER}/${REPO}/pull/7`,
   headSha: HEAD, mergeSha: MERGE, mainSha: MAIN,
 };
+const pullRequestEvent = { name: 'pull_request', action: 'labeled', prNumber: 7, eventSaysLabelled: true };
+const outputsOf = (decision, event = pullRequestEvent) => decisionOutputs(decision, event);
 const decisionOf = (target, extra = {}) => ({
   target, removeLabels: [], comments: [], released: null, ...extra,
 });
@@ -45,71 +47,107 @@ const exists = path => access(path).then(() => true, () => false);
 const readJson = async path => JSON.parse(await readFile(path, 'utf8'));
 
 test('decisionOutputs gives a PR build its number and shas', () => {
-  assert.deepEqual(decisionOutputs(decisionOf(prTarget)), {
-    build: 'true', kind: 'pr', pr: '7', 'head-sha': HEAD, 'merge-sha': MERGE, 'main-sha': MAIN,
+  assert.deepEqual(decisionOutputs(decisionOf(prTarget), pullRequestEvent), {
+    build: 'true', kind: 'pr', pr: '7', 'head-sha': HEAD, 'merge-sha': MERGE, 'main-sha': MAIN, 'own-build': 'true',
   });
 });
 
 test('decisionOutputs builds main without a PR or shas', () => {
-  assert.deepEqual(decisionOutputs(decisionOf({ kind: 'main' })), {
-    build: 'true', kind: 'main', pr: '', 'head-sha': '', 'merge-sha': '', 'main-sha': '',
+  assert.deepEqual(decisionOutputs(decisionOf({ kind: 'main' }), pullRequestEvent), {
+    build: 'true', kind: 'main', pr: '', 'head-sha': '', 'merge-sha': '', 'main-sha': '', 'own-build': 'true',
   });
 });
 
 test('decisionOutputs builds nothing for keep', () => {
-  assert.deepEqual(decisionOutputs(decisionOf({ kind: 'keep' }, { released: { pr: 3 } })), {
-    build: 'false', kind: 'keep', pr: '', 'head-sha': '', 'merge-sha': '', 'main-sha': '',
+  assert.deepEqual(decisionOutputs(decisionOf({ kind: 'keep' }, { released: { pr: 3 } }), pullRequestEvent), {
+    build: 'false', kind: 'keep', pr: '', 'head-sha': '', 'merge-sha': '', 'main-sha': '', 'own-build': 'false',
   });
+});
+
+test('decisionOutputs sets own-build for a main target on every build event', () => {
+  for (const name of ['push', 'schedule', 'workflow_dispatch', 'pull_request']) {
+    const outputs = decisionOutputs(decisionOf({ kind: 'main' }), { name, action: null, prNumber: null, eventSaysLabelled: false });
+    assert.equal(outputs['own-build'], 'true', name);
+  }
+});
+
+test('decisionOutputs sets own-build false for keep on every event', () => {
+  for (const name of ['push', 'schedule', 'workflow_dispatch', 'pull_request']) {
+    const outputs = decisionOutputs(decisionOf({ kind: 'keep' }), { name, action: null, prNumber: 7, eventSaysLabelled: false });
+    assert.equal(outputs['own-build'], 'false', name);
+  }
+});
+
+test('decisionOutputs sets own-build only when a pull_request run builds its own PR', () => {
+  const own = (event, target = prTarget) => decisionOutputs(decisionOf(target), event)['own-build'];
+  assert.equal(own({ name: 'pull_request', prNumber: 7 }), 'true');
+  assert.equal(own({ name: 'pull_request', prNumber: 8 }), 'false');
+  assert.equal(own({ name: 'pull_request', prNumber: '7' }), 'false');
+  assert.equal(own({ name: 'pull_request', prNumber: null }), 'false');
+  assert.equal(own({ name: 'pull_request', prNumber: 7.5 }), 'false');
+  assert.equal(own({ name: 'pull_request', prNumber: 7 }, { ...prTarget, pr: '7' }), 'false');
+  assert.equal(own({ name: 'pull_request', prNumber: '7' }, { ...prTarget, pr: '7' }), 'false');
+  assert.equal(own({ name: 'workflow_dispatch', prNumber: 7 }), 'false');
+  assert.equal(own({ name: 'workflow_dispatch', prNumber: null }), 'false');
+  assert.equal(own({ name: 'push', prNumber: 7 }), 'false');
+  assert.equal(own({ name: 'schedule', prNumber: 7 }), 'false');
+});
+
+test('decisionOutputs throws RangeError without an event or an event name', () => {
+  for (const event of [undefined, null, {}, { name: 7 }, { name: null }, { prNumber: 7 }]) {
+    assert.throws(() => decisionOutputs(decisionOf({ kind: 'main' }), event), RangeError, JSON.stringify(event));
+    assert.throws(() => decisionOutputs(decisionOf(prTarget), event), RangeError, JSON.stringify(event));
+  }
 });
 
 test('decisionOutputs accepts a decision that still carries dispatch, and ignores it', () => {
   for (const dispatch of [true, false, 'true', null]) {
     for (const target of [prTarget, { kind: 'main' }, { kind: 'keep' }]) {
       assert.deepEqual(
-        decisionOutputs(decisionOf(target, { dispatch })),
-        decisionOutputs(decisionOf(target)),
+        outputsOf(decisionOf(target, { dispatch })),
+        outputsOf(decisionOf(target)),
         `${target.kind} ${dispatch}`,
       );
-      assert.ok(!('dispatch' in decisionOutputs(decisionOf(target, { dispatch }))), `${target.kind} ${dispatch}`);
+      assert.ok(!('dispatch' in outputsOf(decisionOf(target, { dispatch }))), `${target.kind} ${dispatch}`);
     }
   }
 });
 
 test('decisionOutputs rejects a sha of 39 characters, in each of the three fields', () => {
   for (const field of ['headSha', 'mergeSha', 'mainSha']) {
-    assert.throws(() => decisionOutputs(decisionOf({ ...prTarget, [field]: 'a'.repeat(39) })), RangeError, field);
+    assert.throws(() => outputsOf(decisionOf({ ...prTarget, [field]: 'a'.repeat(39) })), RangeError, field);
   }
 });
 
 test('decisionOutputs rejects a sha with uppercase, non-hex, empty or missing characters', () => {
   for (const bad of ['A'.repeat(40), 'g'.repeat(40), '', null, undefined, `${HEAD}\n`, `x${HEAD}`, [HEAD]]) {
-    assert.throws(() => decisionOutputs(decisionOf({ ...prTarget, mergeSha: bad })), RangeError, String(bad));
+    assert.throws(() => outputsOf(decisionOf({ ...prTarget, mergeSha: bad })), RangeError, String(bad));
   }
 });
 
 test('decisionOutputs rejects a PR number that is not a positive integer without leading zero', () => {
   for (const bad of ['7; rm', '07', 0, -1, 1.5, '', null, undefined, '7\n8']) {
-    assert.throws(() => decisionOutputs(decisionOf({ ...prTarget, pr: bad })), RangeError, String(bad));
+    assert.throws(() => outputsOf(decisionOf({ ...prTarget, pr: bad })), RangeError, String(bad));
   }
 });
 
 test('decisionOutputs rejects an unknown kind', () => {
-  assert.throws(() => decisionOutputs(decisionOf({ kind: 'release' })), RangeError);
-  assert.throws(() => decisionOutputs(decisionOf(undefined)), RangeError);
+  assert.throws(() => outputsOf(decisionOf({ kind: 'release' })), RangeError);
+  assert.throws(() => outputsOf(decisionOf(undefined)), RangeError);
 });
 
 test('decisionOutputs rejects a main or keep target that carries a PR or shas', () => {
   for (const kind of ['main', 'keep']) {
     for (const field of ['pr', 'headSha', 'mergeSha', 'mainSha']) {
       const value = field === 'pr' ? 7 : HEAD;
-      assert.throws(() => decisionOutputs(decisionOf({ kind, [field]: value })), RangeError, `${kind} ${field}`);
+      assert.throws(() => outputsOf(decisionOf({ kind, [field]: value })), RangeError, `${kind} ${field}`);
     }
   }
 });
 
 test('decisionOutputs accepts null and empty fields on a main or keep target', () => {
   for (const kind of ['main', 'keep']) {
-    const outputs = decisionOutputs(decisionOf({ kind, pr: null, headSha: '', mergeSha: null, mainSha: '' }));
+    const outputs = outputsOf(decisionOf({ kind, pr: null, headSha: '', mergeSha: null, mainSha: '' }));
     assert.equal(outputs.pr, '');
     assert.equal(outputs['main-sha'], '');
   }
@@ -117,13 +155,13 @@ test('decisionOutputs accepts null and empty fields on a main or keep target', (
 
 test('decisionOutputs rejects a PR target without a title', () => {
   for (const bad of [undefined, null, '', 7, ['Sak']]) {
-    assert.throws(() => decisionOutputs(decisionOf({ ...prTarget, title: bad })), RangeError, String(bad));
+    assert.throws(() => outputsOf(decisionOf({ ...prTarget, title: bad })), RangeError, String(bad));
   }
 });
 
 test('decisionOutputs rejects a PR target whose address is not an https address', () => {
   for (const bad of [undefined, null, '', 7, 'http://github.com/navikt/tms-app/pull/7', 'javascript:alert(1)', 'https:github.com/navikt/tms-app/pull/7', ` ${prTarget.htmlUrl}`, [prTarget.htmlUrl]]) {
-    assert.throws(() => decisionOutputs(decisionOf({ ...prTarget, htmlUrl: bad })), RangeError, String(bad));
+    assert.throws(() => outputsOf(decisionOf({ ...prTarget, htmlUrl: bad })), RangeError, String(bad));
   }
 });
 
@@ -151,11 +189,37 @@ test('runDecide writes the decision file and returns the outputs', async () => {
       github: fake.github, context: labelledContext(), label: LABEL, stagingApp: 'tms-app-staging', decisionPath,
     });
     assert.deepEqual(outputs, {
-      build: 'true', kind: 'pr', pr: '7', 'head-sha': HEAD, 'merge-sha': MERGE, 'main-sha': MAIN,
+      build: 'true', kind: 'pr', pr: '7', 'head-sha': HEAD, 'merge-sha': MERGE, 'main-sha': MAIN, 'own-build': 'true',
     });
     const written = await readJson(decisionPath);
     assert.deepEqual(written.target, prTarget);
     assert.equal(written.released, null);
+  });
+});
+
+test('runDecide gives a scheduled sweep that builds main own-build true', async () => {
+  await withDir(async dir => {
+    const fake = labelledPrFake();
+    const outputs = await runDecide({
+      github: fake.github, context: contextOf('schedule'), label: LABEL, stagingApp: 'x', decisionPath: join(dir, 'decision.json'),
+    });
+    assert.equal(outputs.kind, 'main');
+    assert.equal(outputs.build, 'true');
+    assert.equal(outputs['own-build'], 'true');
+  });
+});
+
+test('runDecide gives an unlabeled event that builds another PR own-build false', async () => {
+  await withDir(async dir => {
+    const fake = labelledPrFake();
+    fake.store.pulls.set(8, { ...fake.store.pulls.get(7), number: 8, labels: [] });
+    const context = contextOf('pull_request', { action: 'unlabeled', pull_request: { number: 8, labels: [] } });
+    const outputs = await runDecide({
+      github: fake.github, context, label: LABEL, stagingApp: 'x', decisionPath: join(dir, 'decision.json'),
+    });
+    assert.equal(outputs.kind, 'pr');
+    assert.equal(outputs.pr, '7');
+    assert.equal(outputs['own-build'], 'false');
   });
 });
 
@@ -267,7 +331,7 @@ test('runGuard passes the decided PR number, head sha and the run event to the g
 
     await assert.rejects(
       runGuard({ github: fake.github, context: contextOf('pull_request_target'), decisionPath, label: LABEL }),
-      /pull_request_target/,
+      { message: 'Staging bygger bare PR-kode på pull_request og workflow_dispatch' },
     );
   });
 });

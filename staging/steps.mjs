@@ -25,7 +25,8 @@ async function readOptionalJson(path) {
   }
 }
 
-export function decisionOutputs(decision) {
+export function decisionOutputs(decision, event) {
+  if (typeof event?.name !== 'string') throw new RangeError('Eventet mangler navn');
   const target = decision?.target;
   const kind = target?.kind;
   if (!KINDS.includes(kind)) throw new RangeError(`Ukjent mål: ${kind}`);
@@ -52,6 +53,8 @@ export function decisionOutputs(decision) {
       }
     }
   }
+  const ownBuild = kind === 'main'
+    || (event.name === 'pull_request' && Number.isInteger(event.prNumber) && event.prNumber === target.pr);
   return {
     build: String(kind !== 'keep'),
     kind,
@@ -59,6 +62,7 @@ export function decisionOutputs(decision) {
     'head-sha': headSha,
     'merge-sha': mergeSha,
     'main-sha': mainSha,
+    'own-build': String(ownBuild),
   };
 }
 
@@ -67,7 +71,7 @@ export async function runDecide({ github, context, label, stagingApp, decisionPa
   const event = eventFromContext(context, label);
   const state = await readState({ github, owner, repo, label, event });
   const decision = decide(state);
-  const outputs = decisionOutputs(decision);
+  const outputs = decisionOutputs(decision, state.event);
   await applyDecision({ github, owner, repo, label, decision, stagingApp });
   await writeFile(decisionPath, JSON.stringify(decision));
   return outputs;
