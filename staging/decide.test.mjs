@@ -1152,6 +1152,29 @@ for (const name of SWEEPS) {
     });
   });
 
+  test(`${name} sweep refuses against the deployed holder whatever GitHub says about its merge`, () => {
+    const toldOfConflict = { pr: 1, state: 'conflict', data: { deployed: true, headSha: 'head1' } };
+    const holders = [
+      { holder: unknown({ number: 1 }), holderComments: [] },
+      { holder: conflicted({ number: 1 }), holderComments: [] },
+      { holder: unknown({ number: 1, headSha: 'new' }), holderComments: [] },
+      { holder: conflicted({ number: 1, headSha: 'new' }), holderComments: [toldOfConflict] },
+    ];
+
+    for (const { holder, holderComments } of holders) {
+      for (const second of [pr, conflicted, unknown]) {
+        const decision = sweepOf([second({ number: 2, labelledAt: YOUNGER }), holder], onStaging());
+
+        assert.deepStrictEqual(decision, {
+          target: KEEP,
+          removeLabels: [{ pr: 2, reason: 'held', holder: 1 }],
+          comments: [...holderComments, refusedComment(2, holder)],
+          released: null,
+        });
+      }
+    }
+  });
+
   test(`${name} sweep refuses against a deployed holder that is one push behind`, () => {
     const holder = pr({ number: 1, headSha: 'new' });
     const decision = sweepOf([pr({ number: 2, labelledAt: YOUNGER }), holder], onStaging());
