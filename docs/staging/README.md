@@ -153,8 +153,9 @@ jobs:
   tar den.
 - Tillatelsene står på jobben, og kalleren må gi alle seks, fordi en kalt
   workflow bare kan beholde eller senke dem.
-- De tre secretene sendes ved navn. En kaller som ikke sender alle tre, er
-  ugyldig og starter ikke.
+- De tre secretene sendes ved navn. Bare `READER_TOKEN` er påkrevd.
+  `ASTRO_KEY` og `NAIS_WORKLOAD_IDENTITY_PROVIDER` kan være tomme, som i
+  dokumentarkiv. Der henter nais/login oppsettet til Nais selv.
 - `run-name` viser hendelsen i kjørelisten, så sweeper er lette å skille fra
   PR-kjøringer.
 - Cron-linjen er i UTC: `5-16` er mellom kl. 06 og 18 norsk tid om vinteren, og
@@ -349,7 +350,8 @@ Disse valgene bør ikke endres uten å vite hvorfor de er der:
   `permissions: {}` øverst, så en ny jobb ikke får noe uten å be om det.
 - Workflowen tar imot tre navngitte secrets: `READER_TOKEN`, `ASTRO_KEY` og
   `NAIS_WORKLOAD_IDENTITY_PROVIDER`. Da får den ikke resten av secretene i
-  app-repoet.
+  app-repoet. Bare `READER_TOKEN` er påkrevd, fordi de to andre kan være
+  tomme, som i dokumentarkiv.
 - Bare tall, sha-er og faste ord går videre som step outputs. Resten av
   beslutningen ligger i en fil, så ingenting PR-forfatteren styrer, havner i
   et workflow-uttrykk.

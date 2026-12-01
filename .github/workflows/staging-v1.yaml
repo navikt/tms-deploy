@@ -55,10 +55,10 @@ on:
         required: true
       ASTRO_KEY:
         description: Key used by the tests and the build
-        required: true
+        required: false
       NAIS_WORKLOAD_IDENTITY_PROVIDER:
         description: Workload identity provider for the CDN upload and the image push
-        required: true
+        required: false
 
 permissions: {}
 

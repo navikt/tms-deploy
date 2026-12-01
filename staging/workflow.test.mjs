@@ -79,14 +79,15 @@ test('staging-v1 has no permissions at the top and six on the job, without actio
   assert.ok(!text.includes('actions: write'));
 });
 
-test('staging-v1 declares exactly the three required secrets under workflow_call', () => {
+test('staging-v1 declares exactly the three secrets under workflow_call, and requires only READER_TOKEN', () => {
   const text = workflow();
   const block = text.match(/^ {2}workflow_call:\n(?:(?: {4}.*)?\n)*? {4}secrets:\n((?: {6}.*\n)+)/m);
   assert.notEqual(block, null);
   assert.ok(block.index < text.indexOf('\njobs:\n'));
   assert.deepEqual(block[1].match(/^ {6}\S.*$/gm), SECRETS.map(name => `      ${name}:`));
+  const required = { READER_TOKEN: true, ASTRO_KEY: false, NAIS_WORKLOAD_IDENTITY_PROVIDER: false };
   for (const name of SECRETS) {
-    assert.match(block[1], new RegExp(`^ {6}${name}:\\n(?: {8}.*\\n)*? {8}required: true$`, 'm'));
+    assert.match(block[1], new RegExp(`^ {6}${name}:\\n(?: {8}.*\\n)*? {8}required: ${required[name]}$`, 'm'));
   }
   assert.ok(!text.includes('secrets: inherit'));
 });
