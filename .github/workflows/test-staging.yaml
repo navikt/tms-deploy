@@ -5,12 +5,16 @@ on:
     paths:
       - "staging/**"
       - ".github/workflows/test-staging.yaml"
+      - ".github/**"
+      - "docs/staging/**"
   push:
     branches:
       - main
     paths:
       - "staging/**"
       - ".github/workflows/test-staging.yaml"
+      - ".github/**"
+      - "docs/staging/**"
 
 permissions:
   contents: read

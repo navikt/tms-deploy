@@ -19,7 +19,8 @@ Staging er ikke et eget miljø. Appen bruker backendene i dev, med de samme
 testbrukerne og testdataene. Workflowen deployer ingen app i dev eller prod.
 Den laster opp de statiske filene fra bygget til CDN-mappen til dev-appen, som
 dev og prod også leser fra. Filnavnene har innholdshash, og ingenting slettes.
-Pusher til main endrer ikke det som ligger på staging.
+Nyere main kommer ikke ut på staging av seg selv: verken en PR eller main som
+ligger der, bygges på nytt når main får en push.
 
 ## Slik brukes den
 
@@ -29,8 +30,16 @@ Pusher til main endrer ikke det som ligger på staging.
    lenke og en ferdig linje til PO som kan limes inn i Slack.
 3. Hver push til PR-en bygger og deployer på nytt. Vil du ha med nyere main,
    trykk «Update branch» på PR-en eller push en ny commit.
-4. Når PR-en merges eller lukkes, eller labelen fjernes, går staging tilbake
-   til main. Venter en annen PR med labelen, tar den plassen i stedet.
+4. Når labelen fjernes, eller PR-en lukkes uten merge, går staging tilbake til
+   main med én gang. Venter en annen PR med labelen, tar den plassen i stedet.
+5. Når PR-en merges, går staging tilbake til main med pushen til main. En
+   annen PR som venter med labelen, bygges ved neste push til den, «Update
+   branch» eller «Run workflow».
+
+Ved hver push til main, og hvert kvarter i arbeidstiden på hverdager, går det
+i tillegg en sweep. Sweepen tar det en PR-hendelse ikke rekker over: den setter
+main på staging når PR-en som lå der, er borte, og gir beskjed til PR-er med
+konflikt. En sweep bygger aldri en PR.
 
 «Run workflow» på main kan alltid brukes til å rette opp staging. Den bygger
 PR-en som har plassen på nytt med flettingen GitHub har for den, eller main
@@ -52,11 +61,15 @@ Ingenting tar plassen automatisk fra en PR som har den.
 
 ### Konflikt med main
 
-En PR med konflikt kan ikke bygges, og får en kommentar om det. Den beholder
+En PR med konflikt kan ikke bygges, og får en kommentar om det. GitHub starter
+ingen kjøring for en PR med konflikt, så kommentaren kommer med neste sweep:
+ved neste push til main, eller innen et kvarter i arbeidstiden. PR-en beholder
 labelen bare så lenge staging er ledig. Når konflikten er løst og pushet, tar
 den plassen hvis staging fortsatt er ledig. Har en annen PR plassen, fjerner
 neste staging-kjøring labelen og skriver «Staging er opptatt». Har PR-en
-allerede plassen, viser staging forrige bygg til konflikten er løst.
+allerede plassen, viser staging forrige bygg til konflikten er løst. Fjernes
+labelen, eller lukkes PR-en, mens den har konflikt, går staging tilbake til
+main ved neste sweep.
 
 ### Kjøreregler
 
@@ -66,14 +79,13 @@ allerede plassen, viser staging forrige bygg til konflikten er løst.
   eller PR-en merges eller lukkes.
 - En backend-endring må ut i dev først og være bakoverkompatibel, fordi dev og
   staging bruker de samme backendene.
-- En «Run workflow»-kjøring som blir avbrutt mens den venter i kø, må startes
-  på nytt.
 
 ## Oppsett i en app
 
 1. Opprett labelen:
    `gh label create staging --color 0E8A16 --description "PR-en ligger på staging-appen"`
-2. Legg til `.github/workflows/staging.yaml` (se under).
+2. Legg til `.github/workflows/staging.yaml` (se under), med egne minutter i
+   cron-linjen.
 3. Legg til `nais/dev-gcp/staging.yaml` (se under).
 4. Vis et banner i appen når `STAGING_SLOT` er `"true"`, så det er tydelig hva
    som testes. Les variablene fra `process.env` når siden rendres, og vis
@@ -82,68 +94,79 @@ allerede plassen, viser staging forrige bygg til konflikten er løst.
    staging-verten for hvert API nettleseren kaller, og
    `- application: <app>-staging` i `accessPolicy.inbound` for hver backend
    som kalles fra serveren.
-6. I et offentlig repo: legg inn en Actions-policy (Settings → Actions →
-   Policies) for `.github/workflows/staging.yaml` som tillater `pull_request`,
-   `pull_request_target` og `workflow_dispatch`. Regelen er en tillatt-liste, så
-   alle tre må stå der. Fra 2. desember 2026 blokkerer GitHub
-   `pull_request_target` i offentlige repoer uten en slik policy, og da feiler
-   overgangen tilbake til main og konfliktbeskjeden.
-7. Kjør «Run workflow» på main én gang. Det oppretter staging-appen med main.
+6. Merge oppsettet til main. Pushen starter den første sweepen, som oppretter
+   staging-appen med main, også når en PR allerede har labelen. En slik PR
+   bygges ved neste push til den, «Update branch» eller «Run workflow».
 
 ### Kallende workflow
 
 ```yaml
 name: Staging
 
+run-name: "Staging: ${{ github.event_name == 'pull_request' && format('pull_request {0} #{1}', github.event.action, github.event.pull_request.number) || github.event_name }}"
+
 on:
   pull_request:
-    types: [labeled, synchronize, reopened]
-  pull_request_target:
-    types: [labeled, unlabeled, closed]
+    types: [labeled, unlabeled, synchronize, reopened, closed]
+  push:
+    branches: [main]
+  schedule:
+    - cron: "7,22,37,52 5-16 * * 1-5"
   workflow_dispatch:
 
-permissions:
-  contents: read
-  id-token: write
-  packages: write
-  pull-requests: write
-  issues: write
-  deployments: write
-  actions: write
+permissions: {}
 
 jobs:
   staging:
     if: >-
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-      (github.event_name != 'workflow_dispatch' &&
-       !(github.event_name == 'pull_request_target' && github.event.action == 'labeled') &&
+      (github.event_name != 'pull_request' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'pull_request' &&
+       !(github.event.action == 'closed' && github.event.pull_request.merged) &&
        github.event.pull_request.head.repo.full_name == github.repository &&
        github.event.pull_request.user.type != 'Bot' &&
        (github.event.label.name == 'staging' ||
         (github.event.action != 'labeled' && github.event.action != 'unlabeled' &&
          contains(github.event.pull_request.labels.*.name, 'staging'))))
+    permissions:
+      contents: read
+      id-token: write
+      packages: write
+      pull-requests: write
+      issues: write
+      deployments: write
     uses: navikt/tms-deploy/.github/workflows/staging-v1.yaml@main
     with:
       app-name: tms-eksempel
       staging-app: tms-eksempel-staging
       staging-url: https://min-side-staging.ansatt.dev.nav.no/eksempel
       display-name: Eksempel
-    secrets: inherit
-
-  staging-konflikt:
-    if: >-
-      github.event_name == 'pull_request_target' && github.event.action == 'labeled' &&
-      github.event.label.name == 'staging' &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      github.event.pull_request.user.type != 'Bot'
-    uses: navikt/tms-deploy/.github/workflows/staging-conflict-v1.yaml@main
+    secrets:
+      READER_TOKEN: ${{ secrets.READER_TOKEN }}
+      ASTRO_KEY: ${{ secrets.ASTRO_KEY }}
+      NAIS_WORKLOAD_IDENTITY_PROVIDER: ${{ secrets.NAIS_WORKLOAD_IDENTITY_PROVIDER }}
 ```
 
-Kalleren må gi alle tillatelsene over, fordi en kalt workflow bare kan beholde
-eller senke dem. Filen må ligge på main før en PR får labelen. En PR som var
-åpen før filen kom på main, kan trenge «Update branch» eller en push før labelen
-virker, fordi GitHub kjører workflowen fra flettingen til PR-en. Ikke bruk
-jobben som påkrevd sjekk.
+- Jobbens `if` har to deler. Alt annet enn `pull_request` slipper bare inn på
+  main. `pull_request` slipper bare inn for en PR fra en branch i repoet, ikke
+  fra en bot, og med labelen. En merget PR hoppes over, fordi pushen til main
+  tar den.
+- Tillatelsene står på jobben, og kalleren må gi alle seks, fordi en kalt
+  workflow bare kan beholde eller senke dem.
+- De tre secretene sendes ved navn. En kaller som ikke sender alle tre, er
+  ugyldig og starter ikke.
+- `run-name` viser hendelsen i kjørelisten, så sweeper er lette å skille fra
+  PR-kjøringer.
+- Cron-linjen er i UTC: `5-16` er mellom kl. 06 og 18 norsk tid om vinteren, og
+  mellom 07 og 19 om sommeren. Hver frontend velger egne minutter, så ikke alle
+  sweepene starter samtidig. Dokumentarkiv bruker `7,22,37,52 5-16 * * 1-5`,
+  neste frontend for eksempel `2,17,32,47`.
+- GitHub regner den som sist endret cron-linjen på main, som eier av
+  tidsplanen. Den personen får e-post når en sweep feiler.
+
+Filen må ligge på main før en PR får labelen. En PR som var åpen før filen kom
+på main, kan trenge «Update branch» eller en push før labelen virker, fordi
+GitHub kjører workflowen fra flettingen til PR-en. Ikke bruk jobben som påkrevd
+sjekk.
 
 ### Nais-manifest
 
@@ -203,17 +226,16 @@ Manifestet leses fra koden som bygges, og får disse variablene:
 | `display-name` | Ja | | Appnavnet i linjen til PO |
 | `manifest` | Nei | `nais/dev-gcp/staging.yaml` | Nais-manifestet til staging-appen |
 | `label` | Nei | `staging` | Labelen som styrer staging |
-| `caller-workflow` | Nei | `staging.yaml` | Filnavnet til den kallende workflowen |
 | `node-version` | Nei | `24` | Node-versjon |
 | `pnpm-version` | Nei | `10` | pnpm-versjon |
 | `run-playwright` | Nei | `true` | Installer Chromium og kjør Playwright |
 | `minimum-release-age` | Nei | `10080` | Minste pakkealder i minutter |
 
-`staging-conflict-v1.yaml` har bare inputen `label` (standard `staging`).
-
 Secrets og variabler er de samme som for
 [astro-deploy](../astro-deploy/README.md): `READER_TOKEN`, `ASTRO_KEY`,
 `NAIS_WORKLOAD_IDENTITY_PROVIDER` og variabelen `NAIS_MANAGEMENT_PROJECT_ID`.
+Kalleren sender de tre secretene ved navn, som i eksemplet over. Variabelen
+leser workflowen selv.
 
 Statiske ressurser lastes opp til CDN-mappen til dev-appen (`app-name`), fordi
 appene peker `assetsPrefix` dit. Staging skal aldri ha egen CDN-destinasjon, og
@@ -221,13 +243,21 @@ opplastingen sletter aldri filer: prod leser fra samme mappe.
 
 ## Hendelser og tilgang
 
-| Hendelse | Hva som kan skje |
-| --- | --- |
-| `pull_request` (`labeled`, `synchronize`, `reopened`) | Bygger PR-en som har plassen, eller main |
-| `pull_request_target` (`unlabeled`, `closed`) | Frigjør plassen: bygger main, eller starter en ny kjøring på main for en PR som venter. Bygger aldri PR-kode |
-| `pull_request_target` (`labeled`) | Bare `staging-conflict-v1.yaml`, som skriver en kommentar hvis PR-en har konflikt |
-| `workflow_dispatch` på main | Bygger PR-en som har plassen, eller main |
+| Hendelse | Kjører på | Hva kjøringen gjør |
+| --- | --- | --- |
+| `pull_request` (`labeled`, `synchronize`, `reopened`) | Flettingen til PR-en | Bygger PR-en som har plassen, eller main. Fjerner labelen på en PR som kommer i tillegg |
+| `pull_request` (`unlabeled`, `closed` uten merge) | Flettingen til PR-en | Frigjør plassen med én gang: bygger main, eller PR-en som nå skal ha plassen |
+| `push` til main | main | Sweep |
+| `schedule` | main | Sweep |
+| `workflow_dispatch` på main | main | Bygger PR-en som har plassen, eller main |
 
+Alle andre hendelser avvises: kjøringen stopper før noe er endret. En merget
+PR hoppes over av kallerens `if`, fordi pushen til main dekker den.
+
+- En sweep bygger aldri PR-kode. Den setter main på staging når PR-en som lå
+  der, er borte, og skriver konfliktkommentarer. Den fjerner labelen på en PR
+  som ikke kan gå på staging, og på en PR som har kommet i tillegg til den som
+  ligger på staging.
 - Bare PR-er fra en branch i samme repo, mot main og ikke fra bots, kan bygges.
   Kallerens `if` sjekker at PR-en kommer fra en branch i repoet og ikke er fra
   en bot. Det samme, og at PR-en går mot main, sjekkes når workflowen velger
@@ -235,21 +265,28 @@ opplastingen sletter aldri filer: prod leser fra samme mappe.
 - Koden workflowen selv kjører, hentes fra tms-deploy på samme commit som
   workflow-filen, ikke fra app-repoet.
 - Alle kjøringer i et repo deler gruppen `staging-<repo>`. Én kjører om gangen,
-  og en kjøring som har startet, avbrytes ikke. `staging-conflict-v1.yaml` har
-  egen gruppe per PR.
-- For en PR som bygges i en kjøring på main («Run workflow», eller kjøringen
-  som starter når plassen går videre til en PR som venter), skrur workflowen av
-  Actions-cachen og signeringssteget. PR-bygg havner dermed ikke i cachene som
-  byggene av main henter fra gjennom workflowens egne steg.
-- `actions: write` brukes bare til å starte den kallende workflowen på main.
+  og en kjøring som har startet, avbrytes ikke. De andre venter i kø i den
+  rekkefølgen de kom.
+- Actions-cachen og signeringssteget er bare på når kjøringen bygger main,
+  eller når en `pull_request`-kjøring bygger sin egen PR. Bygger en kjøring en
+  annen PR («Run workflow», eller en `pull_request`-kjøring der plassen går
+  til en annen PR), er begge av. PR-bygg havner dermed ikke i cachene som
+  byggene av main henter fra, og ikke i cachen til en annen PR.
+- Workflowen har ingen tillatelser på toppnivå. Jobben har de seks den
+  trenger, og får bare de tre secretene kalleren sender.
 - Hva som ligger på staging, leses fra siste vellykkede deployment til miljøet
   `staging` på GitHub. Miljøet skal ikke ha beskyttelsesregler.
 
 ## Vedlikehold
 
-Koden workflowene kjører, ligger i `staging/` og testes med
+Koden workflowen kjører, ligger i `staging/` og testes med
 `node --test "staging/*.test.mjs"`. Globben må stå i anførselstegn, så Node
 utvider den selv. Et mappenavn som argument virker ikke på Node 24.
+
+`staging/workflow.test.mjs` leser workflow-filene og denne siden som tekst, og
+sjekker blant annet tillatelsene, secretene, køen og reglene for cache. Derfor
+kjører `test-staging.yaml` også når noe under `.github/` eller `docs/staging/`
+endres.
 
 Disse valgene bør ikke endres uten å vite hvorfor de er der:
 
@@ -259,55 +296,84 @@ Disse valgene bør ikke endres uten å vite hvorfor de er der:
   en av de to verdiene tom, stopper kjøringen, fordi checkout ellers ville
   falt tilbake til app-repoet. Verktøyene kopieres til `RUNNER_TEMP`, fordi
   utsjekkingen av appen tømmer arbeidsmappen.
-- Checkout-stegene i de to staging-workflowene har
-  `persist-credentials: false`. Da blir ikke tokenet til jobben liggende i
-  git-oppsettet, der koden som bygges kunne lest det.
-- En kjøring på main kan lagre i cachene som byggene av main henter fra.
-  Derfor er pnpm-cachen (`cache`), Docker-cachen (`no_cache`) og
-  signeringssteget (`salsa`, som har egne cacher) skrudd av når en PR bygges i
-  en kjøring på main. `package-manager-cache: false` står alltid, så
+- Checkout-stegene har `persist-credentials: false`. Da blir ikke tokenet til
+  jobben liggende i git-oppsettet, der koden som bygges kunne lest det.
+- En sweep er en kjøring fra `push` eller `schedule`. PR-kode bygges bare i
+  `pull_request`-kjøringer og av «Run workflow». Reglene ligger i
+  `staging/decide.mjs`:
+  - En sweep gir aldri en PR som mål, og setter aldri main på en plass der
+    PR-en som har den, er bygget med sin siste commit.
+  - Er PR-en som lå på staging, borte (merget, lukket eller uten label), eller
+    ligger det ingenting der, deployer sweepen main.
+  - En sweep kan la staging stå selv om den er bak, i to tilfeller: PR-en som
+    ligger der, har fått én eller flere pusher som ikke er bygget, eller main
+    ligger der mens en PR med labelen som kan bygges, ikke er bygget ennå. I
+    begge hører bygget til en `pull_request`-kjøring eller «Run workflow».
+  - En sweep fjerner labelen på en PR som har kommet i tillegg, bare når PR-en
+    som har plassen, er den som faktisk ligger på staging.
+  - En `pull_request`-kjøring eller «Run workflow» gjør én av tre ting:
+    deployer det staging skal vise, feiler før noen label er fjernet, eller lar
+    en PR med konflikt beholde plassen med en kommentar.
+- Steget som bestemmer hva staging skal vise, gir outputen `own-build`. Den er
+  `true` når kjøringen bygger main, eller når en `pull_request`-kjøring bygger
+  sin egen PR. Ellers er den `false`, også for alle PR-bygg fra «Run
+  workflow». pnpm-cachen (`cache`), Docker-cachen (`no_cache`) og
+  signeringssteget (`salsa`, som har egne cacher) er bare på når den er
+  `true`. En kjøring lagrer i cachen til sin egen ref: bygget en kjøring på
+  main en PR med cachen på, ville PR-koden havnet i cachene som byggene av
+  main henter fra, og bygget en PR-kjøring en annen PR, ville den havnet i
+  cachen til feil PR. `package-manager-cache: false` står alltid, så
   setup-node ikke skrur på cache selv når `package.json` i en PR oppgir npm.
-- Kjøringer fra `pull_request_target` får bare lese fra cachen (GitHub siden
-  juni 2026). Der bygges bare main, når staging går tilbake til main, og
-  Docker-cachen er av, fordi bygget ellers feiler når buildx ikke får lagre
-  lagene.
 - Sjekken rett før utsjekking, `staging/guard.mjs`, står alene. Den importerer
   ingen annen modul og deler ingen kode med logikken som valgte PR-en. Alt den
   vet om PR-en, kommer fra én fersk lesing, og det den ikke kan bekrefte,
-  stopper kjøringen. Steget har ingen betingelse på hendelsen, så et PR-bygg
-  under `pull_request_target` feiler i stedet for å bli hoppet over.
-- `pull_request_target` bygger aldri PR-kode. En slik kjøring kommer fra main
-  og har secrets for alle PR-er, også fra forker. Skal en PR bygges etter en
-  frigjøring, starter workflowen en ny kjøring på main i stedet.
+  stopper kjøringen. Den slipper bare gjennom `pull_request` og
+  `workflow_dispatch`, og stegene har ingen betingelse på hendelsen. En sweep
+  som likevel fikk en PR som mål, feiler derfor før utsjekkingen i stedet for
+  å bli hoppet over.
 - Gruppen `staging-<repo>` ligger på jobben i tms-deploy og ikke hos kalleren,
-  så en kjøring kalleren hopper over, aldri går inn i den. En gruppe holder
-  bare på én ventende kjøring. Derfor har `staging-conflict-v1.yaml` egen
-  gruppe, og derfor slipper ikke `pull_request_target` med `labeled` inn i
-  staging-jobben: en kjøring som bare kommenterer, kunne ellers tatt plassen
-  til den som bygger.
+  så en kjøring kalleren hopper over, aldri går inn i den. Gruppen har
+  `queue: max`. Uten den holder en gruppe bare på én ventende kjøring, og en
+  ny kjøring avbryter den som venter. Sweeper, PR-hendelser og «Run workflow»
+  deler gruppen, så en sweep som ikke skal gjøre noe, kunne da tatt plassen
+  til en kjøring som skulle bygge. Med `queue: max` venter alle i rekkefølgen
+  de kom.
+- Tillatelsene står på jobben og ikke øverst i filen. Workflowen har
+  `permissions: {}` øverst, så en ny jobb ikke får noe uten å be om det.
+- Workflowen tar imot tre navngitte secrets: `READER_TOKEN`, `ASTRO_KEY` og
+  `NAIS_WORKLOAD_IDENTITY_PROVIDER`. Da får den ikke resten av secretene i
+  app-repoet.
 - Bare tall, sha-er og faste ord går videre som step outputs. Resten av
   beslutningen ligger i en fil, så ingenting PR-forfatteren styrer, havner i
   et workflow-uttrykk.
 - Usikker tilstand stopper kjøringen. Mangler et felt, eller har GitHub ikke
   regnet ut flettingen ennå, feiler kjøringen i stedet for å gjette. Det samme
   skjer når PR-en har endret seg, eller GitHub har laget flettingen på nytt,
-  mellom beslutningen og utsjekkingen.
-- GitHub starter ingen `pull_request`-kjøring for en PR med konflikt.
-  `staging-conflict-v1.yaml` finnes for at en slik PR likevel skal få beskjed
-  når den får labelen. Den skriver bare kommentaren: labelen blir stående,
-  PR-koden sjekkes ikke ut, og ingenting deployes eller startes.
+  mellom beslutningen og utsjekkingen. Unntaket er en sweep: har GitHub ikke
+  regnet ut flettingen til en PR med labelen, endrer sweepen ingenting for den
+  PR-en og ender grønt. PR-hendelser og «Run workflow» feiler fortsatt med
+  «prøv igjen».
+- GitHub starter ingen `pull_request`-kjøring for en PR med konflikt. Derfor
+  er det sweepen som skriver konfliktkommentaren når en slik PR får labelen,
+  og sweepen som frigjør plassen når en PR med konflikt mister labelen eller
+  lukkes.
 - Filen med deploy-variabler lages etter at imaget er bygget, så den aldri
   havner i imaget.
-- Den nye kjøringen på main startes før steget som melder resultatet, så en
-  feil i en kommentar ikke stopper den. Kommentarene om opptatt staging,
-  konflikt og PR-er som ikke kan gå på staging, er da allerede skrevet.
 - Statuser som ikke er `success`, sendes med `auto_inactive: false`. Bare en
   vellykket deploy gjør de forrige inaktive, så siste vellykkede deployment er
   den som ligger på staging.
-- `.github/actionlint.yaml` ignorerer meldingen om at `job.workflow_repository`
-  og `job.workflow_sha` ikke finnes. actionlint kjenner ikke de to feltene,
-  som GitHub setter for gjenbrukbare workflows. Bare den ene meldingen
-  ignoreres, og bare i de to staging-workflowene.
+- Lesingen av hva som ligger på staging, ser bare på de 20 nyeste
+  deployment-oppføringene. En frigjøring som feiler i deploy-steget, prøves på
+  nytt i hver sweep og legger igjen en ny oppføring hver gang, og taket
+  holder antall kall per kjøring nede. Ligger det ingen vellykket oppføring
+  blant de 20, feiler sweeper og PR-kjøringer med beskjed om å prøve igjen med
+  «Run workflow». «Run workflow» virker også da: den regner staging som tom og
+  bygger på nytt.
+- `.github/actionlint.yaml` ignorerer to meldinger, bare i `staging-v1.yaml`:
+  at `job.workflow_repository` og `job.workflow_sha` ikke finnes, og at `queue`
+  er en ukjent nøkkel under `concurrency`. actionlint 1.7.7 kjenner ikke de to
+  feltene, som GitHub setter for gjenbrukbare workflows, og heller ikke
+  `queue`.
 
 ## Kjente begrensninger
 
@@ -315,12 +381,25 @@ Disse valgene bør ikke endres uten å vite hvorfor de er der:
   virker først når endringen er i dev.
 - Lenker fra staging til andre apper går til dev.
 - Staging-manifestet er en kopi og kan komme i utakt med dev-manifestet.
-- En «Run workflow»-kjøring som blir avbrutt mens den venter, må startes på
-  nytt.
-- Når plassen går videre til en PR som venter, starter workflowen en ny
-  kjøring på main. Feiler den i steget som bestemmer hva staging skal vise,
-  står staging på forrige versjon uten ny kommentar til noen trykker «Run
-  workflow».
+- Står staging på main, følger den ikke med når main får nye commits.
+- En PR med konflikt som har plassen og mister labelen eller lukkes, og
+  konfliktkommentaren på en PR som nettopp har fått labelen, venter på neste
+  sweep. I arbeidstiden er det opptil et kvarter, pluss forsinkelsen GitHub
+  har på tidsplaner. Ellers er det neste push til main eller «Run workflow».
+- En PR med labelen der PR-ens egen kjøring feilet eller aldri startet, blir
+  stående med labelen uten å være bygget. Det eneste tegnet er en rød kjøring.
+  Den bygges ved neste push til den, «Update branch» eller «Run workflow».
+- En PR som var åpen før kalleren ble endret, kjører den gamle kalleren til
+  GitHub lager flettingen på nytt: ved en push, når main har flyttet seg, eller
+  etter 12 timer. Etter overgangen fra den forrige utgaven kjører en slik PR
+  den gamle koden fra branchen `staging-v1`, uten `queue: max`, i samme gruppe.
+- En PR-forfatter kan endre kalleren i sin egen PR. Kallerens `if` er en måte
+  å hoppe over kjøringer på, ikke en sikkerhetsgrense. Nais godkjenner en
+  deploy ut fra hvilket repo den kommer fra, så ingen endring i workflowen
+  stopper en som kan pushe til repoet. Det må løses i Nais, ikke her.
+- En frigjøring som feiler før den når deploy-steget, lager ingen
+  deployment-oppføring. Den prøves på nytt i hver sweep, med en rød kjøring
+  hver gang.
 - Dokumentarkiv: valget av hvem man representerer deles med dev per bruker.
 - Personopplysninger: «endre kontonummer» virker ikke på staging.
 - Utbetalingsoversikt: navneoppslaget fra serveren er ikke bekreftet på
