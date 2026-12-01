@@ -270,8 +270,10 @@ PR hoppes over av kallerens `if`, fordi pushen til main dekker den.
 - Actions-cachen og signeringssteget er bare på når kjøringen bygger main,
   eller når en `pull_request`-kjøring bygger sin egen PR. Bygger en kjøring en
   annen PR («Run workflow», eller en `pull_request`-kjøring der plassen går
-  til en annen PR), er begge av. PR-bygg havner dermed ikke i cachene som
-  byggene av main henter fra, og ikke i cachen til en annen PR.
+  til en annen PR), er begge av. PR-bygg havner dermed ikke i cachene til
+  main, som alle kjøringer kan hente fra, og ikke i cachen til en annen PR.
+  Bygger en `pull_request`-kjøring main når plassen frigjøres, bruker den
+  cachen til sin egen PR, den samme som byggene av den PR-en har lagret i.
 - Workflowen har ingen tillatelser på toppnivå. Jobben har de seks den
   trenger, og får bare de tre secretene kalleren sender.
 - Hva som ligger på staging, leses fra siste vellykkede deployment til miljøet
@@ -320,9 +322,11 @@ Disse valgene bør ikke endres uten å vite hvorfor de er der:
   workflow». pnpm-cachen (`cache`), Docker-cachen (`no_cache`) og
   signeringssteget (`salsa`, som har egne cacher) er bare på når den er
   `true`. En kjøring lagrer i cachen til sin egen ref: bygget en kjøring på
-  main en PR med cachen på, ville PR-koden havnet i cachene som byggene av
-  main henter fra, og bygget en PR-kjøring en annen PR, ville den havnet i
-  cachen til feil PR. `package-manager-cache: false` står alltid, så
+  main en PR med cachen på, ville PR-koden havnet i cachene til main, som alle
+  kjøringer kan hente fra, og bygget en PR-kjøring en annen PR, ville den
+  havnet i cachen til feil PR. Et bygg av main i en `pull_request`-kjøring
+  bruker av samme grunn cachen til den PR-ens ref, den samme som byggene av
+  PR-en har lagret i. `package-manager-cache: false` står alltid, så
   setup-node ikke skrur på cache selv når `package.json` i en PR oppgir npm.
 - Sjekken rett før utsjekking, `staging/guard.mjs`, står alene. Den importerer
   ingen annen modul og deler ingen kode med logikken som valgte PR-en. Alt den
@@ -389,6 +393,12 @@ Disse valgene bør ikke endres uten å vite hvorfor de er der:
 - En PR med labelen der PR-ens egen kjøring feilet eller aldri startet, blir
   stående med labelen uten å være bygget. Det eneste tegnet er en rød kjøring.
   Den bygges ved neste push til den, «Update branch» eller «Run workflow».
+- Står staging på main mens en PR med labelen venter på sitt eget bygg
+  (kjøringen feilet eller startet aldri), får en annen PR med labelen og
+  konflikt med main ingen beskjed fra en sweep: verken konfliktkommentaren
+  eller «Staging er opptatt», og labelen blir stående. GitHub starter heller
+  ingen `pull_request`-kjøring for en PR med konflikt. Slik er det til PR-en
+  som venter, er bygget, eller noen bruker «Run workflow».
 - En PR som var åpen før kalleren ble endret, kjører den gamle kalleren til
   GitHub lager flettingen på nytt: ved en push, når main har flyttet seg, eller
   etter 12 timer. Etter overgangen fra den forrige utgaven kjører en slik PR
