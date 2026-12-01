@@ -131,14 +131,13 @@ async function readDeployed({ github, owner, repo, event }) {
   }
   const current = currentDeployment(read, statusesById);
   if (current === null) {
+    if (event.name === 'workflow_dispatch') return null;
     if (deployments.length > MAX_UNSUCCESSFUL) {
-      if (event.name === 'workflow_dispatch') return null;
       throw new StagingStateError(
         `prøv igjen med «Run workflow»: de ${MAX_UNSUCCESSFUL} nyeste deployene til staging har ikke lyktes`,
       );
     }
-    if (event.name === 'workflow_dispatch') return null;
-    throw new StagingStateError('Det finnes deploy-er til staging, men ingen har lyktes');
+    throw new StagingStateError('prøv igjen med «Run workflow»: ingen deploy til staging har lyktes ennå');
   }
   return parseDeployed(current);
 }

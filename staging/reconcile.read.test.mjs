@@ -577,7 +577,7 @@ test('readState keeps the plain none-succeeded rule when exactly 20 records exis
   for (let n = 1; n <= 20; n++) addDeployment(fake, n, at(n), mainPayload, ['failure']);
   await assert.rejects(
     read(fake, prEvent),
-    error => error instanceof StagingStateError && error.message === 'Det finnes deploy-er til staging, men ingen har lyktes',
+    error => error instanceof StagingStateError && error.message === 'prøv igjen med «Run workflow»: ingen deploy til staging har lyktes ennå',
   );
   assert.equal((await read(fake, dispatchEvent)).deployed, null);
   assert.equal(fake.callsTo('repos.listDeploymentStatuses').length, 40);
