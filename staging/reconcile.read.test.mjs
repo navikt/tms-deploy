@@ -6,6 +6,7 @@ import {
   currentDeployment,
   eventFromContext,
   latestLabelledAt,
+  MAX_UNSUCCESSFUL,
   parseDeployed,
   pollMergeable,
   readState,
@@ -351,7 +352,7 @@ test('readState does not re-read a deployed PR that is in the list', async () =>
   assert.equal(fake.callsTo('pulls.get').length, 1);
 });
 
-const closedEvent = { name: 'pull_request_target', action: 'closed', prNumber: 7, eventSaysLabelled: true };
+const closedEvent = { name: 'pull_request', action: 'closed', prNumber: 7, eventSaysLabelled: true };
 const getsOf = (fake, number) => fake.callsTo('pulls.get').filter(c => c.params.pull_number === number).length;
 
 for (const [name, overrides] of [
@@ -459,7 +460,7 @@ test("readState reads the event's PR again only for a pull_request event that sa
   const untouched = [
     { ...prEvent, eventSaysLabelled: false },
     { ...prEvent, eventSaysLabelled: 'true' },
-    closedEvent,
+    { ...closedEvent, name: 'schedule' },
     { ...dispatchEvent, prNumber: 7, eventSaysLabelled: true },
   ];
   for (const event of untouched) {
@@ -505,4 +506,79 @@ test('eventFromContext reads a workflow_dispatch with no pull_request', () => {
   assert.deepEqual(eventFromContext({ eventName: 'workflow_dispatch', payload: {} }, LABEL), {
     name: 'workflow_dispatch', action: null, prNumber: null, eventSaysLabelled: false,
   });
+});
+
+test('eventFromContext reads push and schedule events as having no pull request', () => {
+  for (const eventName of ['push', 'schedule']) {
+    assert.deepEqual(eventFromContext({ eventName, payload: {} }, LABEL), {
+      name: eventName, action: null, prNumber: null, eventSaysLabelled: false,
+    });
+  }
+});
+
+const scheduleEvent = { name: 'schedule', action: null, prNumber: null, eventSaysLabelled: false };
+
+test('readState reads a labelled PR and its successful deployment for a schedule event', async () => {
+  const fake = newFake();
+  addLabelledPr(fake, 5);
+  addDeployment(fake, 1, '2026-11-20T10:00:00Z', prPayload(5), ['success']);
+  const state = await read(fake, scheduleEvent);
+  assert.deepEqual(state.event, scheduleEvent);
+  assert.deepEqual(state.labelledPrs.map(p => p.number), [5]);
+  assert.deepEqual(state.deployed, deployedPr(5));
+});
+
+function addFailedThenSuccess(fake, failed) {
+  const at = n => new Date(Date.UTC(2026, 10, 1, 0, n)).toISOString();
+  addDeployment(fake, 1, at(0), mainPayload, ['success']);
+  for (let n = 1; n <= failed; n++) addDeployment(fake, n + 1, at(n), mainPayload, ['failure']);
+}
+
+test('MAX_UNSUCCESSFUL is 20', () => {
+  assert.equal(MAX_UNSUCCESSFUL, 20);
+});
+
+test('readState finds the success when 19 failed records are newer than it, with 20 status reads', async () => {
+  for (const event of [dispatchEvent, scheduleEvent, prEvent]) {
+    const fake = newFake({ maxPerPage: 7 });
+    addLabelledPr(fake, 7);
+    addFailedThenSuccess(fake, 19);
+    const state = await read(fake, event);
+    assert.deepEqual(state.deployed, mainPayload, event.name);
+    assert.equal(fake.callsTo('repos.listDeploymentStatuses').length, 20, event.name);
+  }
+});
+
+test('readState stops after 20 failed records newer than a success and asks for Run workflow', async () => {
+  for (const event of [{ name: 'push', action: null, prNumber: null, eventSaysLabelled: false }, scheduleEvent, prEvent]) {
+    const fake = newFake({ maxPerPage: 7 });
+    addLabelledPr(fake, 7);
+    addFailedThenSuccess(fake, 20);
+    await assert.rejects(
+      read(fake, event),
+      error => error instanceof StagingStateError
+        && error.message === 'prøv igjen med «Run workflow»: de 20 nyeste deployene til staging har ikke lyktes',
+      event.name,
+    );
+    assert.equal(fake.callsTo('repos.listDeploymentStatuses').length, 20, event.name);
+  }
+});
+
+test('readState returns no deployment for workflow_dispatch when 20 failed records are newer than a success', async () => {
+  const fake = newFake({ maxPerPage: 7 });
+  addFailedThenSuccess(fake, 20);
+  assert.equal((await read(fake, dispatchEvent)).deployed, null);
+  assert.equal(fake.callsTo('repos.listDeploymentStatuses').length, 20);
+});
+
+test('readState keeps the plain none-succeeded rule when exactly 20 records exist and all failed', async () => {
+  const fake = newFake({ maxPerPage: 7 });
+  const at = n => new Date(Date.UTC(2026, 10, 1, 0, n)).toISOString();
+  for (let n = 1; n <= 20; n++) addDeployment(fake, n, at(n), mainPayload, ['failure']);
+  await assert.rejects(
+    read(fake, prEvent),
+    error => error instanceof StagingStateError && error.message === 'Det finnes deploy-er til staging, men ingen har lyktes',
+  );
+  assert.equal((await read(fake, dispatchEvent)).deployed, null);
+  assert.equal(fake.callsTo('repos.listDeploymentStatuses').length, 40);
 });

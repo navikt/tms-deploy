@@ -96,9 +96,6 @@ export function createFakeGithub({ maxPerPage = 100 } = {}) {
         return comment;
       }),
     },
-    actions: {
-      createWorkflowDispatch: method('actions.createWorkflowDispatch', () => undefined),
-    },
   };
 
   async function paginate(fn, params = {}) {

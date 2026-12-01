@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createFakeGithub } from './fake-github.mjs';
 import {
-  applyDecision, buildVars, createDeployment, dispatchCaller, encodeTitle,
+  applyDecision, buildVars, createDeployment, encodeTitle,
   setDeploymentStatus, upsertStatusComment,
 } from './reconcile.mjs';
 import { marker, notEligibleBody, refusedBody } from './texts.mjs';
@@ -24,7 +24,7 @@ function newFake(options) {
 const upsert = (fake, text = body, pr = 7) =>
   upsertStatusComment({ github: fake.github, owner: OWNER, repo: REPO, pr, body: text });
 const comment = (id, text, user = BOT) => ({ id, user, body: text });
-const emptyDecision = { target: { kind: 'keep' }, dispatch: false, removeLabels: [], comments: [], released: null };
+const emptyDecision = { target: { kind: 'keep' }, removeLabels: [], comments: [], released: null };
 
 test('upsertStatusComment creates when no marker comment exists', async () => {
   const fake = newFake();
@@ -114,7 +114,6 @@ test('applyDecision writes the refused, conflict and not-eligible comments and n
   const fake = newFake();
   const decision = {
     ...emptyDecision,
-    dispatch: true,
     removeLabels: [{ pr: 7, reason: 'held', holder: 3 }],
     comments: [
       { pr: 7, state: 'refused', data: { holder: 3, holderLabelledAt: '2026-11-24T15:00:00Z' } },
@@ -130,7 +129,7 @@ test('applyDecision writes the refused, conflict and not-eligible comments and n
   assert.match(fake.store.comments.get(8)[0].body, /state=conflict -->\n.*Staging viser fortsatt forrige bygg \(abcdef0\)\.$/);
   assert.equal(fake.store.comments.get(9)[0].body, notEligibleBody());
   const written = new Set(fake.calls.map(c => c.method));
-  for (const name of ['repos.createDeployment', 'repos.createDeploymentStatus', 'actions.createWorkflowDispatch']) {
+  for (const name of ['repos.createDeployment', 'repos.createDeploymentStatus']) {
     assert.ok(!written.has(name), name);
   }
 });
@@ -246,13 +245,6 @@ test('setDeploymentStatus leaves auto_inactive out for success and passes both U
     environment_url: 'https://staging.example', log_url: 'https://runs.example/1',
   });
   assert.ok(!('auto_inactive' in call.params));
-});
-
-test('dispatchCaller dispatches the caller workflow on main', async () => {
-  const fake = newFake();
-  await dispatchCaller({ github: fake.github, owner: OWNER, repo: REPO, workflow: 'staging.yaml' });
-  assert.deepEqual(fake.callsTo('actions.createWorkflowDispatch').map(c => c.params),
-    [{ owner: OWNER, repo: REPO, workflow_id: 'staging.yaml', ref: 'main' }]);
 });
 
 test('encodeTitle gives the shared vector and only [A-Za-z0-9_-]', () => {

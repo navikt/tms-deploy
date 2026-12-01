@@ -1,6 +1,8 @@
 import { StagingStateError } from './decide.mjs';
 import { conflictBody, notEligibleBody, parseMarker, refusedBody } from './texts.mjs';
 
+export const MAX_UNSUCCESSFUL = 20;
+
 const defaultSleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 function newestFirst(deployments) {
@@ -119,15 +121,22 @@ async function readDeployed({ github, owner, repo, event }) {
   }));
   if (deployments.length === 0) return null;
 
+  const read = deployments.slice(0, MAX_UNSUCCESSFUL);
   const statusesById = new Map();
-  for (const deployment of deployments) {
+  for (const deployment of read) {
     statusesById.set(deployment.id, await github.paginate(github.rest.repos.listDeploymentStatuses, {
       owner, repo, deployment_id: deployment.id, per_page: 100,
     }));
     if (statusesById.get(deployment.id).some(s => s.state === 'success')) break;
   }
-  const current = currentDeployment(deployments, statusesById);
+  const current = currentDeployment(read, statusesById);
   if (current === null) {
+    if (deployments.length > MAX_UNSUCCESSFUL) {
+      if (event.name === 'workflow_dispatch') return null;
+      throw new StagingStateError(
+        `prøv igjen med «Run workflow»: de ${MAX_UNSUCCESSFUL} nyeste deployene til staging har ikke lyktes`,
+      );
+    }
     if (event.name === 'workflow_dispatch') return null;
     throw new StagingStateError('Det finnes deploy-er til staging, men ingen har lyktes');
   }
@@ -260,8 +269,4 @@ export async function setDeploymentStatus({ github, owner, repo, id, state, envi
     ...(logUrl !== undefined && { log_url: logUrl }),
     ...(state !== 'success' && { auto_inactive: false }),
   });
-}
-
-export async function dispatchCaller({ github, owner, repo, workflow }) {
-  await github.rest.actions.createWorkflowDispatch({ owner, repo, workflow_id: workflow, ref: 'main' });
 }
