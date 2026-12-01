@@ -119,12 +119,43 @@ test('every staging-v1 step that reads own-build runs only when something is bui
   }
 });
 
-test('staging-v1 checks out pull request code on the same condition as the check before it', () => {
+test('staging-v1 runs the pull request check and the pull request checkout on the same condition', () => {
   const ifOf = name => stepsOf(workflow()).find(step => step.startsWith(`${name}\n`))
     ?.split('\n').filter(line => line.startsWith('        if: '));
   const expected = ["        if: steps.decide.outputs.build == 'true' && steps.decide.outputs.kind == 'pr'"];
   assert.deepEqual(ifOf('Check the pull request again before building it'), expected);
   assert.deepEqual(ifOf('Check out the pull request merged with main'), expected);
+});
+
+test('staging-v1 checks the pull request again before it checks out the pull request code', () => {
+  const names = stepsOf(workflow()).map(step => step.split('\n')[0]);
+  const guard = names.indexOf('Check the pull request again before building it');
+  const checkout = names.indexOf('Check out the pull request merged with main');
+  assert.ok(guard >= 0);
+  assert.ok(checkout >= 0);
+  assert.ok(guard < checkout);
+});
+
+test('staging-v1 checks out main by name when it builds main', () => {
+  const step = stepsOf(workflow()).find(text => text.startsWith('Check out main\n'));
+  assert.ok(step);
+  assert.ok(step.split('\n').includes('          ref: main'));
+});
+
+test('every checkout in staging-v1 keeps no credentials in the workspace', () => {
+  const checkouts = stepsOf(workflow()).filter(step => step.includes('uses: actions/checkout@'));
+  assert.deepEqual(checkouts.map(step => step.split('\n')[0]), [
+    'Check out the staging tooling',
+    'Check out the pull request merged with main',
+    'Check out main',
+  ]);
+  for (const step of checkouts) {
+    assert.ok(step.split('\n').includes('          persist-credentials: false'), step.split('\n')[0]);
+  }
+});
+
+test('staging-v1 stops a run after 30 minutes', () => {
+  assert.ok(workflow().split('\n').includes('    timeout-minutes: 30'));
 });
 
 test('actionlint and the staging tests cover the files these checks read', () => {
@@ -133,7 +164,7 @@ test('actionlint and the staging tests cover the files these checks read', () =>
     '          args: .github/workflows/astro-deploy-v1.yaml .github/workflows/staging-v1.yaml .github/workflows/test-staging.yaml\n',
   ));
   const paths = read('.github/workflows/test-staging.yaml').match(/^ {6}- ".*"$/gm);
-  const expected = ['"staging/**"', '".github/workflows/test-staging.yaml"', '".github/**"', '"docs/staging/**"']
+  const expected = ['"staging/**"', '".github/**"', '"docs/staging/**"']
     .map(path => `      - ${path}`);
   assert.deepEqual(paths, [...expected, ...expected]);
 });

@@ -4,7 +4,6 @@ on:
   pull_request:
     paths:
       - "staging/**"
-      - ".github/workflows/test-staging.yaml"
       - ".github/**"
       - "docs/staging/**"
   push:
@@ -12,7 +11,6 @@ on:
       - main
     paths:
       - "staging/**"
-      - ".github/workflows/test-staging.yaml"
       - ".github/**"
       - "docs/staging/**"
 

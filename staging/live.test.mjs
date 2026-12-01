@@ -107,7 +107,7 @@ async function sweep(fake, eventName) {
   const state = await readState({ github: fake.github, owner: OWNER, repo: REPO, label: LABEL, event });
   const decision = decide(state);
   const outputs = decisionOutputs(decision, state.event);
-  await applyDecision({ github: fake.github, owner: OWNER, repo: REPO, label: LABEL, decision, stagingApp: 'tms-dokumentarkiv-frontend' });
+  await applyDecision({ github: fake.github, owner: OWNER, repo: REPO, label: LABEL, decision, stagingApp: 'tms-dokumentarkiv-staging' });
   return { state, decision, outputs };
 }
 
