@@ -356,9 +356,9 @@ Disse valgene bør ikke endres uten å vite hvorfor de er der:
   skjer når PR-en har endret seg, eller GitHub har laget flettingen på nytt,
   mellom beslutningen og utsjekkingen. Unntaket er en sweep: har GitHub ikke
   regnet ut flettingen til en PR med labelen, feiler ikke sweepen, og den
-  bygger eller releaser ikke på grunn av den PR-en. En label ved siden av PR-en
-  som ligger på staging, blir fortsatt fjernet. PR-hendelser og «Run workflow» feiler fortsatt med
-  «prøv igjen».
+  verken bygger eller frigjør plassen på grunn av den PR-en. En label ved
+  siden av PR-en som ligger på staging, blir fortsatt fjernet. PR-hendelser og
+  «Run workflow» feiler fortsatt med «prøv igjen».
 - GitHub starter ingen `pull_request`-kjøring for en PR med konflikt. Derfor
   er det sweepen som skriver konfliktkommentaren når en slik PR får labelen,
   og sweepen som frigjør plassen når en PR med konflikt mister labelen eller
