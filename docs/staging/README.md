@@ -295,10 +295,12 @@ Disse valgene bør ikke endres uten å vite hvorfor de er der:
 
 - Verktøyene sjekkes ut fra `job.workflow_repository` på `job.workflow_sha`,
   altså samme commit som workflow-filen. Da hører logikken og workflow-filen
-  alltid sammen, og koden i app-repoet eller i PR-en kan ikke bytte den ut. Er
-  en av de to verdiene tom, stopper kjøringen, fordi checkout ellers ville
-  falt tilbake til app-repoet. Verktøyene kopieres til `RUNNER_TEMP`, fordi
-  utsjekkingen av appen tømmer arbeidsmappen.
+  alltid sammen, og koden i app-repoet eller i PR-en kan ikke bytte den ut ved
+  utsjekkingen. Er en av de to verdiene tom, stopper kjøringen, fordi checkout
+  ellers ville falt tilbake til app-repoet. Verktøyene kopieres til
+  `RUNNER_TEMP`, fordi utsjekkingen av appen tømmer arbeidsmappen. PR-koden
+  som bygges senere i jobben, kan likevel endre kopien, se «Kjente
+  begrensninger».
 - Checkout-stegene har `persist-credentials: false`. Da blir ikke tokenet til
   jobben liggende i git-oppsettet, der koden som bygges kunne lest det.
 - En sweep er en kjøring fra `push` eller `schedule`. PR-kode bygges bare i
@@ -414,6 +416,13 @@ Disse valgene bør ikke endres uten å vite hvorfor de er der:
   å hoppe over kjøringer på, ikke en sikkerhetsgrense. Nais godkjenner en
   deploy ut fra hvilket repo den kommer fra, så ingen endring i workflowen
   stopper en som kan pushe til repoet. Det må løses i Nais, ikke her.
+- Bygg og deploy er én jobb. PR-koden (install, tester, bygg) kjører før
+  stegene som deployer og skriver resultatet, og kan endre staging-koden i
+  `RUNNER_TEMP` som de stegene kjører med tokenet til jobben. I et bygg fra
+  «Run workflow» kjører PR-koden i en jobb på main, og kan da i prinsippet
+  skrive til cachen til main med runnerens token, selv om cache-stegene er
+  av. Begge deler krever skrivetilgang til repoet, fordi bare PR-er fra en
+  branch i repoet bygges.
 - En frigjøring som feiler før den når deploy-steget, lager ingen
   deployment-oppføring. Den prøves på nytt i hver sweep, med en rød kjøring
   hver gang.
