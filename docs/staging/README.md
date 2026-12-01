@@ -97,6 +97,7 @@ main ved neste sweep.
 6. Merge oppsettet til main. Pushen starter den første sweepen, som oppretter
    staging-appen med main, også når en PR allerede har labelen. En slik PR
    bygges ved neste push til den, «Update branch» eller «Run workflow».
+   Feiler den første deployen, rett feilen og kjør «Run workflow» på main.
 
 ### Kallende workflow
 
@@ -354,8 +355,9 @@ Disse valgene bør ikke endres uten å vite hvorfor de er der:
   regnet ut flettingen ennå, feiler kjøringen i stedet for å gjette. Det samme
   skjer når PR-en har endret seg, eller GitHub har laget flettingen på nytt,
   mellom beslutningen og utsjekkingen. Unntaket er en sweep: har GitHub ikke
-  regnet ut flettingen til en PR med labelen, endrer sweepen ingenting for den
-  PR-en og ender grønt. PR-hendelser og «Run workflow» feiler fortsatt med
+  regnet ut flettingen til en PR med labelen, feiler ikke sweepen, og den
+  bygger eller releaser ikke på grunn av den PR-en. En label ved siden av PR-en
+  som ligger på staging, blir fortsatt fjernet. PR-hendelser og «Run workflow» feiler fortsatt med
   «prøv igjen».
 - GitHub starter ingen `pull_request`-kjøring for en PR med konflikt. Derfor
   er det sweepen som skriver konfliktkommentaren når en slik PR får labelen,
@@ -370,9 +372,11 @@ Disse valgene bør ikke endres uten å vite hvorfor de er der:
   deployment-oppføringene. En frigjøring som feiler i deploy-steget, prøves på
   nytt i hver sweep og legger igjen en ny oppføring hver gang, og taket
   holder antall kall per kjøring nede. Ligger det ingen vellykket oppføring
-  blant de 20, feiler sweeper og PR-kjøringer med beskjed om å prøve igjen med
-  «Run workflow». «Run workflow» virker også da: den regner staging som tom og
-  bygger på nytt.
+  blant de 20 nyeste, eller har ingen deploy til staging lyktes ennå, feiler
+  sweeper og PR-kjøringer med beskjed om å prøve igjen med «Run workflow».
+  «Run workflow» virker også da: den regner staging som tom og bygger på nytt.
+  Da får PR-en med eldst label plassen, og kommentaren på PR-en som lå på
+  staging, oppdateres ikke.
 - `.github/actionlint.yaml` ignorerer to meldinger, bare i `staging-v1.yaml`:
   at `job.workflow_repository` og `job.workflow_sha` ikke finnes, og at `queue`
   er en ukjent nøkkel under `concurrency`. actionlint 1.7.7 kjenner ikke de to
@@ -386,6 +390,9 @@ Disse valgene bør ikke endres uten å vite hvorfor de er der:
 - Lenker fra staging til andre apper går til dev.
 - Staging-manifestet er en kopi og kan komme i utakt med dev-manifestet.
 - Står staging på main, følger den ikke med når main får nye commits.
+- GitHub slår av tidsplanlagte workflows i et offentlig repo etter 60 dager
+  uten aktivitet. Da kjører sweepene bare ved push til main, til noen slår
+  tidsplanen på igjen under Actions.
 - En PR med konflikt som har plassen og mister labelen eller lukkes, og
   konfliktkommentaren på en PR som nettopp har fått labelen, venter på neste
   sweep. I arbeidstiden er det opptil et kvarter, pluss forsinkelsen GitHub

@@ -12,7 +12,7 @@ Delte GitHub Actions-workflows for applikasjoner i `min-side`.
 | `oppdater-mikrofrontend-manifest-v2.yaml` | Oppdaterer mikrofrontendmanifestet direkte med Python-scriptet `update_manifest.py` (henter script fra repoet og kjører det mot gitt cluster, id og url).                        |
 | `oppdater-mikrofrontend-manifest-v3.yaml` | Som v2, men med `update_manifest_v2.py` og ekstra felt for `appname`, `namespace`, `fallback` og `ssr`.                                                                          |
 | `staging-v1.yaml` | Bygger en PR med labelen `staging` og deployer den til frontendens staging-app. Se [docs/staging](docs/staging/README.md). |
-| `test-staging.yaml` | Kjører testene for koden i `staging/` ved PR-er og push til `main`. |
+| `test-staging.yaml` | Kjører testene for koden i `staging/` ved PR-er og push til `main`, også når `.github/` eller `docs/staging/` endres. |
 | `validate-workflows.yaml` | Kjører `actionlint` på workflow-filene ved PR-er og push til `main`.                                                                                                             |
 
 ## astro-deploy
