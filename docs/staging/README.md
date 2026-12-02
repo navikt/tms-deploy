@@ -63,13 +63,14 @@ Ingenting tar plassen automatisk fra en PR som har den.
 
 En PR med konflikt kan ikke bygges, og får en kommentar om det. GitHub starter
 ingen kjøring for en PR med konflikt, så kommentaren kommer med neste sweep:
-ved neste push til main, eller innen et kvarter i arbeidstiden. PR-en beholder
-labelen bare så lenge staging er ledig. Når konflikten er løst og pushet, tar
-den plassen hvis staging fortsatt er ledig. Har en annen PR plassen, fjerner
-neste staging-kjøring labelen og skriver «Staging er opptatt». Har PR-en
-allerede plassen, viser staging forrige bygg til konflikten er løst. Fjernes
-labelen, eller lukkes PR-en, mens den har konflikt, går staging tilbake til
-main ved neste sweep.
+ved neste push til main, eller når tidsplanen kjører i arbeidstiden. Det kan
+ta en halvtime eller mer, se «Kjente begrensninger». PR-en beholder labelen
+bare så lenge staging er ledig. Når konflikten er løst og pushet, tar den
+plassen hvis staging fortsatt er ledig. Har en annen PR plassen, fjerner neste
+staging-kjøring labelen og skriver «Staging er opptatt». Har PR-en allerede
+plassen, viser staging forrige bygg til konflikten er løst. Fjernes labelen,
+eller lukkes PR-en, mens den har konflikt, går staging tilbake til main ved
+neste sweep.
 
 ### Kjøreregler
 
@@ -162,8 +163,11 @@ jobs:
   mellom 07 og 19 om sommeren. Hver frontend velger egne minutter, så ikke alle
   sweepene starter samtidig. Dokumentarkiv bruker `7,22,37,52 5-16 * * 1-5`,
   neste frontend for eksempel `2,17,32,47`.
-- GitHub regner den som sist endret cron-linjen på main, som eier av
-  tidsplanen. Den personen får e-post når en sweep feiler.
+- Feiler en sweep fra tidsplanen, varsler GitHub den som sist endret
+  cron-linjen på main. Er endringen merget gjennom merge queue, står
+  `github-merge-queue[bot]` som actor, og da blir trolig ingen varslet.
+  Ifølge GitHub kan en person ta over varslene ved å slå workflowen av og på
+  igjen under Actions.
 
 Filen må ligge på main før en PR får labelen. En PR som var åpen før filen kom
 på main, kan trenge «Update branch» eller en push før labelen virker, fordi
@@ -399,8 +403,10 @@ Disse valgene bør ikke endres uten å vite hvorfor de er der:
   tidsplanen på igjen under Actions.
 - En PR med konflikt som har plassen og mister labelen eller lukkes, og
   konfliktkommentaren på en PR som nettopp har fått labelen, venter på neste
-  sweep. I arbeidstiden er det opptil et kvarter, pluss forsinkelsen GitHub
-  har på tidsplaner. Ellers er det neste push til main eller «Run workflow».
+  sweep. I arbeidstiden er det som regel opptil et kvarter, men GitHub
+  forsinker kjøringer fra tidsplanen og hopper ofte over noen, så det kan bli
+  en halvtime eller mer. Utenfor arbeidstiden er det neste push til main eller
+  «Run workflow».
 - En PR med labelen der PR-ens egen kjøring feilet eller aldri startet, blir
   stående med labelen uten å være bygget. Det eneste tegnet er en rød kjøring.
   Den bygges ved neste push til den, «Update branch» eller «Run workflow».
