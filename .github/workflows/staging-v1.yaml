@@ -216,7 +216,7 @@ jobs:
 
       - name: Upload assets to CDN
         if: steps.decide.outputs.build == 'true'
-        uses: nais/deploy/actions/cdn-upload/v2@6a9dcd6df697ec2d38edc78cadb0b9acd1232f50 # ratchet:nais/deploy/actions/cdn-upload/v2@v3
+        uses: nais/deploy/actions/cdn-upload/v2@427e29c94d911626a023a76f402f6dcae1f840b7 # ratchet:nais/deploy/actions/cdn-upload/v2@v3
         with:
           team: min-side
           source: ./dist/client/_astro
@@ -227,7 +227,7 @@ jobs:
       - name: Build and push Docker image
         if: steps.decide.outputs.build == 'true'
         id: docker-build-push
-        uses: nais/docker-build-push@ceabe305c64640175f133b7e59af6666b0a3c46c # ratchet:nais/docker-build-push@v0
+        uses: nais/docker-build-push@3e42fae6ac1ea2bd479af6e343f711cc0a47f6ef # ratchet:nais/docker-build-push@v0
         with:
           team: min-side
           identity_provider: ${{ secrets.NAIS_WORKLOAD_IDENTITY_PROVIDER }}
@@ -259,7 +259,7 @@ jobs:
       - name: Deploy to Nais
         id: deploy
         if: steps.decide.outputs.build == 'true'
-        uses: nais/deploy/actions/deploy@v2
+        uses: nais/deploy/actions/deploy@v3
         env:
           CLUSTER: dev-gcp
           RESOURCE: ${{ inputs.manifest }}
