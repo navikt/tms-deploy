@@ -161,8 +161,9 @@ jobs:
   PR-kjøringer.
 - Cron-linjen er i UTC: `5-16` er mellom kl. 06 og 18 norsk tid om vinteren, og
   mellom 07 og 19 om sommeren. Hver frontend velger egne minutter, så ikke alle
-  sweepene starter samtidig. Dokumentarkiv bruker `7,22,37,52 5-16 * * 1-5`,
-  neste frontend for eksempel `2,17,32,47`.
+  sweepene starter samtidig. Dokumentarkiv bruker minuttene `7,22,37,52`,
+  utkast `2,17,32,47`, utbetalingsoversikt `4,19,34,49` og personopplysninger
+  `12,27,42,57`.
 - Feiler en sweep fra tidsplanen, varsler GitHub den som sist endret
   cron-linjen på main. Er endringen merget gjennom merge queue, står
   `github-merge-queue[bot]` som actor, og da blir trolig ingen varslet.
@@ -434,7 +435,13 @@ Disse valgene bør ikke endres uten å vite hvorfor de er der:
 - En frigjøring som feiler før den når deploy-steget, lager ingen
   deployment-oppføring. Den prøves på nytt i hver sweep, med en rød kjøring
   hver gang.
+- Telemetri og analyse fra staging registreres som dev.
 - Dokumentarkiv: valget av hvem man representerer deles med dev per bruker.
-- Personopplysninger: «endre kontonummer» virker ikke på staging.
-- Utbetalingsoversikt: navneoppslaget fra serveren er ikke bekreftet på
+- Utkast: brødsmulen og lenken på feilsiden går til Min side på dev.
+- Personopplysninger: brødsmulen «Personopplysninger» går til dev.
+- Personopplysninger: «endre kontonummer» sender til dev-hosten, så lagringen
+  ender på dev-appen.
+- Personopplysninger: innlogging på nytt fra nettleseren er ikke bekreftet på
   staging.
+- Utbetalingsoversikt: navnet i utskriftshodet mangler, fordi PDL ikke slipper
+  inn staging-appen.
